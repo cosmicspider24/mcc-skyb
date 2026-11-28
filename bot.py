@@ -125,9 +125,9 @@ def build_embed(rows, emoji_map):
                 left += " " + emoji
             name_lines.append(size + left)
             if row["rank"] <= 3:
-                kill_text = "**- %d**" % row["value"]
+                kill_text = "**\\- %d**" % row["value"]
             else:
-                kill_text = "\u200b- %d" % row["value"]   # hidden char stops Discord making a bullet
+                kill_text = "\u200b\\- %d" % row["value"]   # hidden char stops Discord making a bullet
             kill_lines.append(size + kill_text)
             simple_lines.append(size + "%s - %d kills" % (left, row["value"]))
 
