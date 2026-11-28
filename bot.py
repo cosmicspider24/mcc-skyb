@@ -103,7 +103,7 @@ def fetch_top10():
 
 
 def build_embed(rows, emoji_map):
-    footer = "Updates <t:%d:R>." % int(time.time() + UPDATE_MINUTES * 60)
+    footer = "Updated <t:%d:R>." % int(time.time() + UPDATE_MINUTES * 60)
 
     if USE_PLAYER_EMOJIS:
         name_lines = []
