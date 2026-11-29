@@ -50,7 +50,7 @@ USE_PLAYER_EMOJIS = True
 
 # True  = names on the left, kills lined up in a column on the right
 # False = one simple line per player ("1. Name - 243 kills")
-USE_COLUMNS = True
+USE_COLUMNS = False
 
 # Text size: "" = normal, "###" = bigger, "##" = even bigger, "#" = huge.
 # (Bigger text is always bold, because that's how Discord makes headings.)
