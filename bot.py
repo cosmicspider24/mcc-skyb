@@ -115,8 +115,7 @@ def build_embed(rows, emoji_map):
             name = player["username"] if player else "(hidden player)"
             emoji = emoji_map.get(name.lower(), "") if player else ""
             shown = discord.utils.escape_markdown(name)
-            if row["rank"] <= 3:
-                shown = "**%s**" % shown
+
 
             # The zero-width character in front stops Discord from trimming the pad on line 1
             pad = ("\u200b" + RANK_PAD) if row["rank"] < 10 else ""
