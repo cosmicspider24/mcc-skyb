@@ -24,7 +24,7 @@ STATE_FILE = os.path.join(HERE, "state.json")      # the bot's notes between run
 STAT_KEY = "sky_battle_quads_players_killed"    # daily kills
 GAMES_KEY = "sky_battle_quads_games_played"     # lifetime games
 
-# Players whose lifetime kills-per-game is ABOVE this number show in gold.
+# Players whose lifetime kills-per-game is ABOVE this number get a bold name and a star.
 GOLD_ABOVE = 3
 
 TITLE = "Sky Battle Quads - Active Players"
@@ -35,11 +35,9 @@ PAUSE_SECONDS = 2          # small wait after each request
 TIME_BUDGET_MINUTES = 15   # stop looking players up after this long
 RATIO_REFRESH_HOURS = 24   # how often to re-check a player's lifetime kills per game
 
-LINE_WIDTH = 42            # how long each line of names gets before wrapping
-TEXT_BUDGET = 3700         # keeps the message under Discord's size limit
-
-GOLD_COLOR = "1;33"        # bold gold
-NORMAL_COLOR = "0;37"      # white
+GOLD_EMOJI = "\U0001F31F"   # the star shown after players above GOLD_ABOVE (their name is also bold)
+LEGACY_EMOJI_NAME = "legacy"   # the server emoji shown for players who have their own emoji
+TEXT_BUDGET = 3900         # keeps the message under Discord's size limit
 # ============================================================
 
 
@@ -245,54 +243,44 @@ def save_state(state):
 # ------------------------------------------------------------
 #  The Discord message
 # ------------------------------------------------------------
-def build_description(active, names, gold):
-    ESC = "\u001b"
-    gold_start = ESC + "[" + GOLD_COLOR + "m"
-    normal_start = ESC + "[" + NORMAL_COLOR + "m"
-    reset = ESC + "[0m"
+def build_description(active, names, gold, emoji_map):
+    legacy = emoji_map.get(LEGACY_EMOJI_NAME, "")
 
     pieces = []
     used = 0
     for lower in active:
         name = names.get(lower, lower)
-        colored = (gold_start if lower in gold else normal_start) + name + reset
-        cost = len(colored) + 2
+        # Escape Discord's formatting characters (like _ and *) so names can't break the text
+        shown = discord.utils.escape_markdown(name)
+        is_gold = lower in gold
+        is_legacy = lower != LEGACY_EMOJI_NAME and lower in emoji_map   # has their own server emoji
+        if is_gold or is_legacy:
+            shown = "**" + shown + "**"                # gold and legacy players are bold
+        extras = []
+        if is_gold:
+            extras.append(GOLD_EMOJI)                  # the star always comes first
+        if is_legacy and legacy:
+            extras.append(legacy)
+        if extras:
+            shown += " " + " ".join(extras)
+        cost = len(shown) + 2
         if used + cost > TEXT_BUDGET:
             break
-        pieces.append((name, colored))
+        pieces.append(shown)
         used += cost
 
-    lines = []
-    current = ""
-    current_len = 0
-    for i, (name, colored) in enumerate(pieces):
-        last = i == len(pieces) - 1
-        token = colored + ("" if last else ",")
-        token_len = len(name) + (0 if last else 1)
-        if current and current_len + 1 + token_len > LINE_WIDTH:
-            lines.append(current)
-            current = ""
-            current_len = 0
-        if current:
-            current += " "
-            current_len += 1
-        current += token
-        current_len += token_len
-    if current:
-        lines.append(current)
-
-    if len(active) > len(pieces):
-        lines.append("...and %d more" % (len(active) - len(pieces)))
-
-    if lines:
-        body = "```ansi\n" + "\n".join(lines) + "\n```"
+    if pieces:
+        body = ", ".join(pieces)
+        if len(active) > len(pieces):
+            body += "\n...and %d more" % (len(active) - len(pieces))
     else:
         body = "Nobody notable is active."
 
     return body + "\n\nUpdated <t:%d:R>." % int(time.time())
 
 
-def post_to_discord(token, channel_id, embed):
+def post_to_discord(token, channel_id, make_embed):
+    """Connect, build the message (it needs the server's emojis), then post or edit it."""
     outcome = {"ok": False}
     bot = discord.Client(intents=discord.Intents.default())
 
@@ -300,6 +288,19 @@ def post_to_discord(token, channel_id, embed):
     async def on_ready():
         try:
             channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
+
+            # Look up the server's emojis by name (an emoji named Lessiplay matches player Lessiplay)
+            emoji_map = {}
+            guild = getattr(channel, "guild", None)
+            if guild is not None:
+                for emoji in guild.emojis:
+                    if emoji.available:
+                        emoji_map[emoji.name.lower()] = str(emoji)
+            if LEGACY_EMOJI_NAME not in emoji_map:
+                print("Warning: no server emoji named %s was found." % LEGACY_EMOJI_NAME)
+
+            embed = make_embed(emoji_map)
+
             target = None
             if hasattr(channel, "history"):
                 async for message in channel.history(limit=100):
@@ -404,12 +405,14 @@ def main():
     print("Gold players:", len(gold))
 
     # 6. Post the message
-    embed = discord.Embed(
-        title=TITLE,
-        description=build_description(active, names, gold),
-        color=0x00E5FF,
-    )
-    if not post_to_discord(token, channel_id, embed):
+    def make_embed(emoji_map):
+        return discord.Embed(
+            title=TITLE,
+            description=build_description(active, names, gold, emoji_map),
+            color=0x00E5FF,
+        )
+
+    if not post_to_discord(token, channel_id, make_embed):
         raise SystemExit(1)
 
     # 7. Only after a successful post, save the notes for next time
