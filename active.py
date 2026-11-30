@@ -289,7 +289,7 @@ def build_description(active, names, gold):
     else:
         body = "Nobody notable is active."
 
-    return body + "\nUpdated <t:%d:R>." % int(time.time())
+    return body + "\n\nUpdated <t:%d:R>." % int(time.time())
 
 
 def post_to_discord(token, channel_id, embed):
