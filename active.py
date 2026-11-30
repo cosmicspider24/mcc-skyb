@@ -36,7 +36,6 @@ TIME_BUDGET_MINUTES = 15   # stop looking players up after this long
 RATIO_REFRESH_HOURS = 24   # how often to re-check a player's lifetime kills per game
 
 GOLD_EMOJI = "\U0001F31F"   # the star shown after players above GOLD_ABOVE (their name is also bold)
-LEGACY_EMOJI_NAME = "legacy"   # the server emoji shown for players who have their own emoji
 TEXT_BUDGET = 3900         # keeps the message under Discord's size limit
 # ============================================================
 
@@ -244,8 +243,6 @@ def save_state(state):
 #  The Discord message
 # ------------------------------------------------------------
 def build_description(active, names, gold, emoji_map):
-    legacy = emoji_map.get(LEGACY_EMOJI_NAME, "")
-
     pieces = []
     used = 0
     for lower in active:
@@ -253,14 +250,14 @@ def build_description(active, names, gold, emoji_map):
         # Escape Discord's formatting characters (like _ and *) so names can't break the text
         shown = discord.utils.escape_markdown(name)
         is_gold = lower in gold
-        is_legacy = lower != LEGACY_EMOJI_NAME and lower in emoji_map   # has their own server emoji
-        if is_gold or is_legacy:
-            shown = "**" + shown + "**"                # gold and legacy players are bold
+        own_emoji = emoji_map.get(lower, "")           # the server emoji named after this player
+        if is_gold or own_emoji:
+            shown = "**" + shown + "**"                # gold players and players with an emoji are bold
         extras = []
         if is_gold:
             extras.append(GOLD_EMOJI)                  # the star always comes first
-        if is_legacy and legacy:
-            extras.append(legacy)
+        if own_emoji:
+            extras.append(own_emoji)
         if extras:
             shown += " " + " ".join(extras)
         cost = len(shown) + 2
@@ -296,8 +293,6 @@ def post_to_discord(token, channel_id, make_embed):
                 for emoji in guild.emojis:
                     if emoji.available:
                         emoji_map[emoji.name.lower()] = str(emoji)
-            if LEGACY_EMOJI_NAME not in emoji_map:
-                print("Warning: no server emoji named %s was found." % LEGACY_EMOJI_NAME)
 
             embed = make_embed(emoji_map)
 
