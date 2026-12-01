@@ -29,6 +29,7 @@ GAMES_KEY = "sky_battle_quads_games_played"     # lifetime games
 GOLD_ABOVE = 3
 
 TITLE = "Sky Battle Quads - Active Players"
+PARTY_TITLE = "Sky Battle Quads - Active Parties"
 
 BATCH_SIZE = 50             # players per request
 PARALLEL_REQUESTS = 2       # requests sent at the same time (the API refused 4)
@@ -195,6 +196,41 @@ def parse_ratio(player):
     return None
 
 
+def party_query(batch):
+    """Look players up by UUID for their party (only visible if they have the 'social' setting on)."""
+    parts = []
+    for i, uuid in enumerate(batch):
+        parts.append(
+            'p%d: player(uuid: "%s") { social { party { active '
+            'leader { uuid username } members { uuid username } } } }' % (i, uuid)
+        )
+    return "query {\n" + "\n".join(parts) + "\n}"
+
+
+def parse_party(player):
+    """Returns {"visible": bool, "party": None or {"leader": (uuid, name), "members": [(uuid, name), ...]}}"""
+    social = player.get("social")
+    if not social:
+        return {"visible": False, "party": None}     # social setting is off
+    party = social.get("party")
+    if not party or not party.get("active"):
+        return {"visible": True, "party": None}      # not in a party right now
+
+    def pair(person):
+        if not person:
+            return None
+        name = person.get("username") or "?"
+        return (clean_uuid(person.get("uuid")) or name.lower(), name)
+
+    leader = pair(party.get("leader"))
+    members = [pair(m) for m in (party.get("members") or []) if m]
+    if leader and leader[0] not in {m[0] for m in members}:
+        members.insert(0, leader)
+    if len(members) < 2:
+        return {"visible": True, "party": None}      # a party of one isn't worth listing
+    return {"visible": True, "party": {"leader": leader, "members": members}}
+
+
 def run_batches(items, make_query, parse, deadline):
     """Look things up in groups. Returns {lowercase item: parsed result}."""
     batches = [items[i:i + BATCH_SIZE] for i in range(0, len(items), BATCH_SIZE)]
@@ -343,8 +379,56 @@ def build_description(active, names, gold, emoji_map):
     return body + "\n\nUpdated <t:%d:R>." % int(time.time())
 
 
-def post_to_discord(token, channel_id, make_embed):
-    """Connect, build the message (it needs the server's emojis), then post or edit it."""
+def find_parties(active, deadline):
+    """Ask about the parties of the active players. Returns (parties, answered, visible)."""
+    results = run_batches(active, party_query, parse_party, deadline)
+    parties = {}
+    visible = 0
+    for info in results.values():
+        if not info["visible"]:
+            continue
+        visible += 1
+        party = info["party"]
+        if not party:
+            continue
+        leader = party["leader"]
+        key = leader[0] if leader else min(m[0] for m in party["members"])
+        known = parties.get(key)
+        if known is None or len(party["members"]) > len(known["members"]):
+            parties[key] = party                   # two active players in one party are listed once
+    return parties, len(results), visible
+
+
+def build_party_description(parties):
+    ordered = sorted(
+        parties.values(),
+        key=lambda p: (-len(p["members"]), (p["leader"][1] if p["leader"] else "").lower()),
+    )
+    lines = []
+    used = 0
+    for party in ordered:
+        leader_id = party["leader"][0] if party["leader"] else None
+        members = sorted(party["members"], key=lambda m: (m[0] != leader_id, m[1].lower()))
+        # plain names, leader first; escape Discord's formatting characters so names can't break the text
+        line = ", ".join(discord.utils.escape_markdown(name) for _uuid, name in members)
+        cost = len(line) + 1
+        if used + cost > TEXT_BUDGET:
+            break
+        lines.append(line)
+        used += cost
+
+    if lines:
+        body = "\n".join(lines)
+        if len(ordered) > len(lines):
+            body += "\n...and %d more" % (len(ordered) - len(lines))
+    else:
+        body = "No public parties available."
+    return body + "\n\nUpdated <t:%d:R>." % int(time.time())
+
+
+def post_to_discord(token, channel_id, posts):
+    """Connect, then post or edit each message. posts = [(title, function that builds the embed)].
+    The first message is the important one; the result only says whether it worked."""
     outcome = {"ok": False}
     bot = discord.Client(intents=discord.Intents.default())
 
@@ -361,24 +445,32 @@ def post_to_discord(token, channel_id, make_embed):
                     if emoji.available:
                         emoji_map[emoji.name.lower()] = str(emoji)
 
-            embed = make_embed(emoji_map)
-
-            target = None
+            # Find our earlier posts so we edit them instead of posting new ones
+            wanted = {title for title, _make in posts}
+            existing = {}
             if hasattr(channel, "history"):
                 async for message in channel.history(limit=100):
-                    if (
-                        message.author.id == bot.user.id
-                        and any(e.title == TITLE for e in message.embeds)
-                    ):
-                        target = message
-                        break
-            if target:
-                await target.edit(embeds=[embed])
-                print("Edited the existing active players message.")
-            else:
-                await channel.send(embed=embed)
-                print("Posted a new active players message.")
-            outcome["ok"] = True
+                    if message.author.id != bot.user.id:
+                        continue
+                    for e in message.embeds:
+                        if e.title in wanted and e.title not in existing:
+                            existing[e.title] = message
+
+            for number, (title, make_embed) in enumerate(posts):
+                try:
+                    embed = make_embed(emoji_map)
+                    if title in existing:
+                        await existing[title].edit(embeds=[embed])
+                        print("Edited the existing message:", title)
+                    else:
+                        await channel.send(embed=embed)
+                        print("Posted a new message:", title)
+                    if number == 0:
+                        outcome["ok"] = True
+                except Exception as error:
+                    print("Could not post '%s': %r" % (title, error))
+                    if number == 0:
+                        raise
         except Exception as error:
             print("Could not post to Discord:", repr(error))
         finally:
@@ -498,7 +590,21 @@ def main():
     }
     print("Gold players:", len(gold))
 
-    # 7. Post the message
+    # 7. Parties: which of the active players are in a party? (uses the same active list as above)
+    parties = {}
+    parties_ok = False
+    try:
+        if active:
+            parties, answered, visible = find_parties(active, started + (TIME_BUDGET_MINUTES + 3) * 60)
+            print("Active players with party info: %d of %d | parties found: %d"
+                  % (visible, len(active), len(parties)))
+            parties_ok = answered > 0              # if nothing answered, keep the old message as it is
+        else:
+            parties_ok = True                      # nobody active, so there are no active parties
+    except Exception as error:
+        print("Could not look up parties (carrying on without them):", str(error)[:150])
+
+    # 8. Post the messages
     def make_embed(emoji_map):
         return discord.Embed(
             title=TITLE,
@@ -506,10 +612,20 @@ def main():
             color=0x00E5FF,
         )
 
-    if not post_to_discord(token, channel_id, make_embed):
+    def make_party_embed(_emoji_map):
+        return discord.Embed(
+            title=PARTY_TITLE,
+            description=build_party_description(parties),
+            color=0x00E5FF,
+        )
+
+    posts = [(TITLE, make_embed)]
+    if parties_ok:
+        posts.append((PARTY_TITLE, make_party_embed))
+    if not post_to_discord(token, channel_id, posts):
         raise SystemExit(1)
 
-    # 8. Only after a successful post, save the notes for next time
+    # 9. Only after a successful post, save the notes for next time
     new_kills = {}
     for uuid in uuids:
         if uuid in fresh:
@@ -522,7 +638,7 @@ def main():
         "updated": int(time.time()),
     })
 
-    # 9. Add newly found players (with stats on) to the player list
+    # 10. Add newly found players (with stats on) to the player list
     added = [u for u in board if u in stats_on and u not in players]
     for uuid in added:
         players[uuid] = names[uuid]
