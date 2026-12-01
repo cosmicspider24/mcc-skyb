@@ -29,7 +29,8 @@ GAMES_KEY = "sky_battle_quads_games_played"     # lifetime games
 GOLD_ABOVE = 3
 
 TITLE = "Sky Battle Quads - Active Players"
-PARTY_TITLE = "Sky Battle Quads - Active Parties"
+PARTY_TITLE = "Sky Battle Quads - Active Public Parties"
+OLD_TITLES = {PARTY_TITLE: ["Sky Battle Quads - Active Parties"]}   # earlier names of a post: edit it instead of posting a new one
 
 BATCH_SIZE = 50             # players per request
 PARALLEL_REQUESTS = 2       # requests sent at the same time (the API refused 4)
@@ -410,7 +411,7 @@ def build_party_description(parties):
         leader_id = party["leader"][0] if party["leader"] else None
         members = sorted(party["members"], key=lambda m: (m[0] != leader_id, m[1].lower()))
         # plain names, leader first; escape Discord's formatting characters so names can't break the text
-        line = ", ".join(discord.utils.escape_markdown(name) for _uuid, name in members)
+        line = "- " + ", ".join(discord.utils.escape_markdown(name) for _uuid, name in members)
         cost = len(line) + 1
         if used + cost > TEXT_BUDGET:
             break
@@ -447,6 +448,8 @@ def post_to_discord(token, channel_id, posts):
 
             # Find our earlier posts so we edit them instead of posting new ones
             wanted = {title for title, _make in posts}
+            for title in list(wanted):
+                wanted.update(OLD_TITLES.get(title, []))
             existing = {}
             if hasattr(channel, "history"):
                 async for message in channel.history(limit=100):
@@ -459,8 +462,11 @@ def post_to_discord(token, channel_id, posts):
             for number, (title, make_embed) in enumerate(posts):
                 try:
                     embed = make_embed(emoji_map)
-                    if title in existing:
-                        await existing[title].edit(embeds=[embed])
+                    target = existing.get(title)
+                    for old_title in OLD_TITLES.get(title, []):
+                        target = target or existing.get(old_title)
+                    if target:
+                        await target.edit(embeds=[embed])
                         print("Edited the existing message:", title)
                     else:
                         await channel.send(embed=embed)
