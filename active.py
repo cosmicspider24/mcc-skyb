@@ -15,7 +15,8 @@ from mcc_api.island import client as base_client, set_api_key
 # ============================================================
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_FILE = os.path.join(HERE, "config.txt")     # only used if you run this on your own PC
-PLAYERS_FILE = os.path.join(HERE, "players.txt")   # the usernames to check
+PLAYERS_FILE = os.path.join(HERE, "players.txt")   # usernames waiting to be turned into UUIDs
+PLAYERS_JSON = os.path.join(HERE, "players.json")  # the player list: permanent UUID -> current username
 STATE_FILE = os.path.join(HERE, "state.json")      # the bot's notes between runs
 
 # ============================================================
@@ -29,15 +30,18 @@ GOLD_ABOVE = 3
 
 TITLE = "Sky Battle Quads - Active Players"
 
-BATCH_SIZE = 50            # players per request
-PARALLEL_REQUESTS = 2      # requests sent at the same time (the API refused 4)
-PAUSE_SECONDS = 2          # small wait after each request
-TIME_BUDGET_MINUTES = 15   # stop looking players up after this long
-RATIO_REFRESH_HOURS = 24   # how often to re-check a player's lifetime kills per game
+BATCH_SIZE = 50             # players per request
+PARALLEL_REQUESTS = 2       # requests sent at the same time (the API refused 4)
+PAUSE_SECONDS = 2           # small wait after each request
+RESOLVE_BUDGET_MINUTES = 8  # most time spent turning usernames into UUIDs in one run
+TIME_BUDGET_MINUTES = 15    # stop looking players up after this long (counted from the start)
+RATIO_REFRESH_HOURS = 24    # how often to re-check a player's lifetime kills per game
 
 GOLD_EMOJI = "\U0001F31F"   # the star shown after players above GOLD_ABOVE (their name is also bold)
-TEXT_BUDGET = 3900         # keeps the message under Discord's size limit
+TEXT_BUDGET = 3900          # keeps the message under Discord's size limit
 # ============================================================
+
+UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
 def read_config_file():
@@ -66,6 +70,12 @@ def to_int(text):
         return 0
 
 
+def clean_uuid(text):
+    """Returns the UUID in lowercase if it looks like one, otherwise an empty string."""
+    text = str(text or "").strip().lower()
+    return text if UUID_RE.match(text) else ""
+
+
 # ------------------------------------------------------------
 #  Talking to the MCC Island API
 # ------------------------------------------------------------
@@ -89,7 +99,7 @@ def run_query(text):
 
 
 def fetch_leaderboard():
-    """Today's top ~100 for quads kills. Returns {lowercase name: (name, kills)}."""
+    """Today's top ~100 for quads kills. Returns {uuid: (username, kills)}."""
     found = {}
     offset = 0
     highest_rank = 0
@@ -101,6 +111,7 @@ def fetch_leaderboard():
             '      rank\n'
             '      value\n'
             '      player {\n'
+            '        uuid\n'
             '        username\n'
             '      }\n'
             '    }\n'
@@ -118,44 +129,61 @@ def fetch_leaderboard():
         highest_rank = top_rank
         for row in rows:
             player = row.get("player")
-            if player and player.get("username"):
-                name = player["username"]
-                found[name.lower()] = (name, row["value"])
+            uuid = clean_uuid(player.get("uuid")) if player else ""
+            if uuid:
+                found[uuid] = (player.get("username") or uuid, row["value"])
         offset += len(rows)
         time.sleep(PAUSE_SECONDS)
     return found
 
 
-def daily_query(batch):
+def resolve_query(batch):
+    """Look players up by username to find their UUID."""
     parts = []
     for i, name in enumerate(batch):
         parts.append(
-            'p%d: playerByUsername(username: "%s") '
-            '{ statistics { rotationValue(rotation: DAILY, statisticKey: "%s") } }'
-            % (i, name, STAT_KEY)
+            'p%d: playerByUsername(username: "%s") { uuid username }' % (i, name)
+        )
+    return "query {\n" + "\n".join(parts) + "\n}"
+
+
+def daily_query(batch):
+    """Look players up by UUID for their daily kills (and their current username)."""
+    parts = []
+    for i, uuid in enumerate(batch):
+        parts.append(
+            'p%d: player(uuid: "%s") { username statistics { '
+            'rotationValue(rotation: DAILY, statisticKey: "%s") } }'
+            % (i, uuid, STAT_KEY)
         )
     return "query {\n" + "\n".join(parts) + "\n}"
 
 
 def lifetime_query(batch):
     parts = []
-    for i, name in enumerate(batch):
+    for i, uuid in enumerate(batch):
         parts.append(
-            'p%d: playerByUsername(username: "%s") { statistics { '
+            'p%d: player(uuid: "%s") { statistics { '
             'kills: rotationValue(rotation: LIFETIME, statisticKey: "%s") '
             'games: rotationValue(rotation: LIFETIME, statisticKey: "%s") } }'
-            % (i, name, STAT_KEY, GAMES_KEY)
+            % (i, uuid, STAT_KEY, GAMES_KEY)
         )
     return "query {\n" + "\n".join(parts) + "\n}"
+
+
+def parse_identity(player):
+    return clean_uuid(player.get("uuid")), player.get("username")
 
 
 def parse_daily(player):
     stats = player.get("statistics")
     if not stats:
-        return None  # stats hidden (or player not found): nothing to read
-    value = stats.get("rotationValue")
-    # Visible stats but no daily number yet means no kills so far today.
-    return 0 if value is None else value
+        value = None  # stats hidden: nothing to read
+    else:
+        value = stats.get("rotationValue")
+        if value is None:
+            value = 0  # visible stats but no daily number yet means no kills so far today
+    return {"name": player.get("username"), "value": value}
 
 
 def parse_ratio(player):
@@ -167,9 +195,9 @@ def parse_ratio(player):
     return None
 
 
-def run_batches(names, make_query, parse, deadline):
-    """Look players up in groups. Returns {lowercase name: parsed result}."""
-    batches = [names[i:i + BATCH_SIZE] for i in range(0, len(names), BATCH_SIZE)]
+def run_batches(items, make_query, parse, deadline):
+    """Look things up in groups. Returns {lowercase item: parsed result}."""
+    batches = [items[i:i + BATCH_SIZE] for i in range(0, len(items), BATCH_SIZE)]
 
     def work(batch):
         if time.time() > deadline:
@@ -181,10 +209,10 @@ def run_batches(names, make_query, parse, deadline):
             return {}
         time.sleep(PAUSE_SECONDS)
         results = {}
-        for i, name in enumerate(batch):
+        for i, item in enumerate(batch):
             player = data.get("p%d" % i)
             if player:
-                results[name.lower()] = parse(player)
+                results[item.lower()] = parse(player)
         return results
 
     merged = {}
@@ -195,29 +223,54 @@ def run_batches(names, make_query, parse, deadline):
 
 
 # ------------------------------------------------------------
-#  Notes between runs (state.json) and the player list
+#  The player list and the notes between runs
 # ------------------------------------------------------------
 def read_player_file():
+    """Usernames (and any UUIDs) waiting in players.txt. Returns (usernames, uuids)."""
     if not os.path.exists(PLAYERS_FILE):
-        return []
+        return [], []
     with open(PLAYERS_FILE, "r", encoding="utf-8") as f:
         text = f.read()
-    names = re.split(r"[,\s]+", text)
-    return [n for n in names if re.fullmatch(r"[A-Za-z0-9_]{1,16}", n)]
+    usernames = []
+    uuids = []
+    seen = set()
+    for token in re.split(r"[,\s]+", text):
+        if token.lower() in seen:
+            continue                      # the same name (or UUID) twice: keep only one
+        if clean_uuid(token):
+            seen.add(token.lower())
+            uuids.append(clean_uuid(token))
+        elif re.fullmatch(r"[A-Za-z0-9_]{1,16}", token):
+            seen.add(token.lower())
+            usernames.append(token)
+    return usernames, uuids
 
 
-def add_players_to_file(new_names):
-    """Add newly found players to the end of players.txt (same comma style)."""
-    text = ""
-    if os.path.exists(PLAYERS_FILE):
-        with open(PLAYERS_FILE, "r", encoding="utf-8") as f:
-            text = f.read()
-    text = text.rstrip(", \r\n\t")
-    addition = ", ".join(new_names)
-    text = (text + ", " + addition) if text else addition
+def write_player_file(names):
     with open(PLAYERS_FILE, "w", encoding="utf-8") as f:
-        f.write(text + "\n")
-    print("Added to players.txt:", len(new_names))
+        f.write((", ".join(names) + "\n") if names else "")
+
+
+def load_players():
+    """players.json: {uuid: last known username}"""
+    players = {}
+    if os.path.exists(PLAYERS_JSON):
+        try:
+            with open(PLAYERS_JSON, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            for key, value in raw.items():
+                if clean_uuid(key):
+                    players[clean_uuid(key)] = str(value)
+        except Exception:
+            players = {}
+    return players
+
+
+def save_players(players):
+    ordered = dict(sorted(players.items(), key=lambda kv: (kv[1].lower(), kv[0])))
+    with open(PLAYERS_JSON, "w", encoding="utf-8") as f:
+        json.dump(ordered, f, indent=1)
+        f.write("\n")
 
 
 def load_state():
@@ -228,9 +281,10 @@ def load_state():
                 state = json.load(f)
         except Exception:
             state = {}
-    for key in ("kills", "ratios", "discovered"):
+    for key in ("kills", "ratios"):
         if not isinstance(state.get(key), dict):
             state[key] = {}
+    state.pop("discovered", None)   # older versions kept names here; no longer needed
     return state
 
 
@@ -239,18 +293,31 @@ def save_state(state):
         json.dump(state, f, separators=(",", ":"))
 
 
+def migrate_state(state, name_to_uuid, players):
+    """Older notes were saved under usernames. Move them over to UUIDs."""
+    by_name = {name.lower(): uuid for uuid, name in players.items()}
+    by_name.update(name_to_uuid)
+    for section in ("kills", "ratios"):
+        converted = {}
+        for key, value in state[section].items():
+            uuid = clean_uuid(key) or by_name.get(str(key).lower())
+            if uuid:
+                converted[uuid] = value
+        state[section] = converted
+
+
 # ------------------------------------------------------------
 #  The Discord message
 # ------------------------------------------------------------
 def build_description(active, names, gold, emoji_map):
     pieces = []
     used = 0
-    for lower in active:
-        name = names.get(lower, lower)
+    for uuid in active:
+        name = names.get(uuid, uuid)
         # Escape Discord's formatting characters (like _ and *) so names can't break the text
         shown = discord.utils.escape_markdown(name)
-        is_gold = lower in gold
-        own_emoji = emoji_map.get(lower, "")           # the server emoji named after this player
+        is_gold = uuid in gold
+        own_emoji = emoji_map.get(name.lower(), "")    # the server emoji named after this player
         if is_gold or own_emoji:
             shown = "**" + shown + "**"                # gold players and players with an emoji are bold
         extras = []
@@ -336,70 +403,102 @@ def main():
     started = time.time()
     deadline = started + TIME_BUDGET_MINUTES * 60
     state = load_state()
+    players = load_players()                       # {uuid: last known username}
+
+    # 0. Turn any usernames waiting in players.txt into permanent UUIDs
+    pending_names, pending_uuids = read_player_file()
+    for uuid in pending_uuids:
+        players.setdefault(uuid, uuid)             # the real name is filled in by the lookup below
+    name_to_uuid = {}
+    if pending_names:
+        print("Converting %d usernames to UUIDs..." % len(pending_names))
+        resolved = run_batches(
+            pending_names, resolve_query, parse_identity,
+            started + RESOLVE_BUDGET_MINUTES * 60,
+        )
+        for lower_name, (uuid, username) in resolved.items():
+            if uuid:
+                players[uuid] = username or lower_name
+                name_to_uuid[lower_name] = uuid
+    if pending_names or pending_uuids:
+        waiting = [n for n in pending_names if n.lower() not in name_to_uuid]
+        save_players(players)
+        write_player_file(waiting)
+        print("Converted %d of %d usernames. Still waiting: %d"
+              % (len(name_to_uuid), len(pending_names), len(waiting)))
+        if waiting:
+            print("Not converted yet (they may have changed their name):", ", ".join(waiting[:30]))
+    migrate_state(state, name_to_uuid, players)
     old_kills = state["kills"]
 
     # 1. Work out which players to check
-    names = dict(state["discovered"])              # lowercase -> spelling
-    for name in read_player_file():
-        names[name.lower()] = name
     try:
         board = fetch_leaderboard()
     except Exception as error:
         print("Could not read the leaderboard (carrying on without it):", str(error)[:150])
         board = {}
-    for lower, (display, _value) in board.items():
-        names[lower] = display
-    print("Players to check:", len(names))
+    names = dict(players)                          # uuid -> username
+    for uuid, (username, _value) in board.items():
+        names[uuid] = username
+    uuids = list(names)
+    print("Players to check:", len(uuids))
 
-    # 2. Look up everyone's daily kills
-    fresh = run_batches(list(names.values()), daily_query, parse_daily, deadline)
-    stats_on = {n for n, v in fresh.items() if v is not None}   # these players really have stats on
-    for lower, (_display, value) in board.items():
-        if fresh.get(lower) is None:
-            fresh[lower] = value          # the leaderboard shows the top 10 even with stats hidden
-    fresh = {n: v for n, v in fresh.items() if v is not None}
+    # 2. Look up everyone's daily kills (and their current username)
+    looked_up = run_batches(uuids, daily_query, parse_daily, deadline)
+    fresh = {}
+    stats_on = set()                               # players whose stats are visible
+    for uuid, info in looked_up.items():
+        if info["name"]:
+            names[uuid] = info["name"]
+        if info["value"] is not None:
+            fresh[uuid] = info["value"]
+            stats_on.add(uuid)
+    for uuid, (_username, value) in board.items():
+        if uuid not in fresh:
+            fresh[uuid] = value                    # the leaderboard shows the top 10 even with stats hidden
     print("Got daily kills for:", len(fresh))
     if not fresh:
         print("No data came back, so I'm not posting this time.")
         raise SystemExit(1)
 
-    # 3. Did the daily reset happen? (lots of kill counts dropped)
+    # 3. Did anyone change their username? Keep the list up to date.
+    for uuid, current in names.items():
+        if uuid in players and players[uuid] != current and current != uuid:
+            print("Renamed: %s -> %s" % (players[uuid], current))
+            players[uuid] = current
+
+    # 4. Did the daily reset happen? (lots of kill counts dropped)
     compared = [n for n in fresh if old_kills.get(n, 0) > 0]
     dropped = [n for n in compared if fresh[n] < old_kills[n]]
     reset = len(dropped) >= max(5, len(compared) // 5)
     if reset:
         print("Daily reset detected - starting fresh.")
         old_kills = {}
-        discovered = {}
-    else:
-        discovered = dict(state["discovered"])
-    for lower, (display, _value) in board.items():
-        discovered[lower] = display
 
-    # 4. Who is active? (their kills went up since the last check)
+    # 5. Who is active? (their kills went up since the last check)
     active = [n for n, v in fresh.items() if n in old_kills and v > old_kills[n]]
     active.sort(key=lambda n: fresh[n], reverse=True)
     print("Active players:", len(active))
 
-    # 5. Gold: look up lifetime kills per game for active players we don't know yet
+    # 6. Star: look up lifetime kills per game for active players we don't know yet
     ratios = state["ratios"]
     now = time.time()
     stale = [
-        names[n] for n in active
+        n for n in active
         if n not in ratios or now - ratios[n].get("t", 0) > RATIO_REFRESH_HOURS * 3600
     ]
     if stale:
         print("Looking up lifetime kills per game for:", len(stale))
         got = run_batches(stale, lifetime_query, parse_ratio, started + (TIME_BUDGET_MINUTES + 3) * 60)
-        for lower, kpg in got.items():
-            ratios[lower] = {"kpg": kpg, "t": now}
+        for uuid, kpg in got.items():
+            ratios[uuid] = {"kpg": kpg, "t": now}
     gold = {
         n for n in active
         if (ratios.get(n) or {}).get("kpg") is not None and ratios[n]["kpg"] > GOLD_ABOVE
     }
     print("Gold players:", len(gold))
 
-    # 6. Post the message
+    # 7. Post the message
     def make_embed(emoji_map):
         return discord.Embed(
             title=TITLE,
@@ -410,26 +509,26 @@ def main():
     if not post_to_discord(token, channel_id, make_embed):
         raise SystemExit(1)
 
-    # 7. Only after a successful post, save the notes for next time
+    # 8. Only after a successful post, save the notes for next time
     new_kills = {}
-    for n in names:
-        if n in fresh:
-            new_kills[n] = fresh[n]
-        elif n in old_kills:
-            new_kills[n] = old_kills[n]
+    for uuid in uuids:
+        if uuid in fresh:
+            new_kills[uuid] = fresh[uuid]
+        elif uuid in old_kills:
+            new_kills[uuid] = old_kills[uuid]
     save_state({
         "kills": new_kills,
         "ratios": {n: r for n, r in ratios.items() if n in names},
-        "discovered": discovered,
         "updated": int(time.time()),
     })
 
-    # 8. Add newly found players (with stats on) to players.txt
-    listed = {n.lower() for n in read_player_file()}
-    new_players = [display for lower, (display, _v) in board.items()
-                   if lower in stats_on and lower not in listed]
-    if new_players:
-        add_players_to_file(new_players)
+    # 9. Add newly found players (with stats on) to the player list
+    added = [u for u in board if u in stats_on and u not in players]
+    for uuid in added:
+        players[uuid] = names[uuid]
+    if added:
+        print("Added new players to players.json:", len(added))
+    save_players(players)
     print("Done in %d seconds." % (time.time() - started))
 
 
