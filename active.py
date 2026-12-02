@@ -41,6 +41,7 @@ TIME_BUDGET_MINUTES = 15    # stop looking players up after this long (counted f
 RATIO_REFRESH_HOURS = 24    # how often to re-check a player's lifetime kills per game
 
 STAR_EMOJI = "\U0001F31F"   # the normal star
+FIRE_EMOJI = "\U0001F525"   # goes after the player(s) who gained the most kills since the last check
 PURPLE_STAR_EMOJI_NAME = "purple_star"   # name of the server emoji used above PURPLE_STAR_ABOVE (if it is missing, the normal star is used)
 TEXT_BUDGET = 3900          # keeps the message under Discord's size limit
 SEPARATOR = " | "           # goes between names (keep a space on both sides so two pipes never touch: Discord turns || into a spoiler)
@@ -361,7 +362,7 @@ def star_for(ratio_info, emoji_map):
     return ""
 
 
-def build_description(active, names, ratios, emoji_map):
+def build_description(active, names, ratios, emoji_map, fire=()):
     pieces = []
     used = 0
     for uuid in active:
@@ -371,6 +372,8 @@ def build_description(active, names, ratios, emoji_map):
         star = star_for(ratios.get(uuid), emoji_map)
         if star:
             shown = "**" + shown + "** " + star        # starred players are bold, with their star after the name
+        if uuid in fire:
+            shown += " " + FIRE_EMOJI                  # the biggest gain since the last check (after the star)
         cost = len(shown) + len(SEPARATOR)
         if used + cost > TEXT_BUDGET:
             break
@@ -589,6 +592,9 @@ def main():
     active = [n for n, v in fresh.items() if n in old_kills and v > old_kills[n]]
     active.sort(key=lambda n: fresh[n], reverse=True)
     print("Active players:", len(active))
+    gains = {n: fresh[n] - old_kills[n] for n in active}
+    top_gain = max(gains.values()) if gains else 0
+    fire = {n for n, gain in gains.items() if gain == top_gain}     # a tie gives everyone tied a fire
 
     # 6. Stars: look up lifetime kills per game for active players we don't know yet
     ratios = state["ratios"]
@@ -635,7 +641,7 @@ def main():
     def make_embed(emoji_map):
         return discord.Embed(
             title=TITLE,
-            description=build_description(active, names, ratios, emoji_map),
+            description=build_description(active, names, ratios, emoji_map, fire),
             color=0x00E5FF,
         )
 
