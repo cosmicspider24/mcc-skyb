@@ -43,6 +43,7 @@ RATIO_REFRESH_HOURS = 24    # how often to re-check a player's lifetime kills pe
 STAR_EMOJI = "\U0001F31F"   # the normal star
 PURPLE_STAR_EMOJI_NAME = "purple_star"   # name of the server emoji used above PURPLE_STAR_ABOVE (if it is missing, the normal star is used)
 TEXT_BUDGET = 3900          # keeps the message under Discord's size limit
+SEPARATOR = " | "           # goes between names (keep a space on both sides so two pipes never touch: Discord turns || into a spoiler)
 # ============================================================
 
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -370,14 +371,14 @@ def build_description(active, names, ratios, emoji_map):
         star = star_for(ratios.get(uuid), emoji_map)
         if star:
             shown = "**" + shown + "** " + star        # starred players are bold, with their star after the name
-        cost = len(shown) + 2
+        cost = len(shown) + len(SEPARATOR)
         if used + cost > TEXT_BUDGET:
             break
         pieces.append(shown)
         used += cost
 
     if pieces:
-        body = ", ".join(pieces)
+        body = SEPARATOR.join(pieces)
         if len(active) > len(pieces):
             body += "\n...and %d more" % (len(active) - len(pieces))
     else:
@@ -422,7 +423,7 @@ def build_party_description(parties, ratios, emoji_map):
             text = discord.utils.escape_markdown(name)
             star = star_for(ratios.get(uuid), emoji_map)
             shown.append("**" + text + "** " + star if star else text)   # starred players are bold, like in the Active Players list
-        line = "- " + ", ".join(shown)
+        line = "- " + SEPARATOR.join(shown)
         cost = len(line) + 1
         if used + cost > TEXT_BUDGET:
             break
