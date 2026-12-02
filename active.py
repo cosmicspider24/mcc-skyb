@@ -25,8 +25,9 @@ STATE_FILE = os.path.join(HERE, "state.json")      # the bot's notes between run
 STAT_KEY = "sky_battle_quads_players_killed"    # daily kills
 GAMES_KEY = "sky_battle_quads_games_played"     # lifetime games
 
-# Players whose lifetime kills-per-game is ABOVE this number get a bold name and a star.
-GOLD_ABOVE = 3
+# Lifetime kills-per-game tiers (above the number, not equal to it):
+STAR_ABOVE = 2            # above this: a star
+PURPLE_STAR_ABOVE = 3     # above this: the Purple_Star server emoji instead of the star
 
 TITLE = "Sky Battle Quads - Active Players"
 PARTY_TITLE = "Sky Battle Quads - Active Public Parties"
@@ -39,7 +40,8 @@ RESOLVE_BUDGET_MINUTES = 8  # most time spent turning usernames into UUIDs in on
 TIME_BUDGET_MINUTES = 15    # stop looking players up after this long (counted from the start)
 RATIO_REFRESH_HOURS = 24    # how often to re-check a player's lifetime kills per game
 
-GOLD_EMOJI = "\U0001F31F"   # the star shown after players above GOLD_ABOVE (their name is also bold)
+STAR_EMOJI = "\U0001F31F"   # the normal star
+PURPLE_STAR_EMOJI_NAME = "purple_star"   # name of the server emoji used above PURPLE_STAR_ABOVE (if it is missing, the normal star is used)
 TEXT_BUDGET = 3900          # keeps the message under Discord's size limit
 # ============================================================
 
@@ -346,24 +348,28 @@ def migrate_state(state, name_to_uuid, players):
 # ------------------------------------------------------------
 #  The Discord message
 # ------------------------------------------------------------
-def build_description(active, names, gold, emoji_map):
+def star_for(ratio_info, emoji_map):
+    """Which star a player gets, from their lifetime kills per game ('' for none)."""
+    kpg = (ratio_info or {}).get("kpg")
+    if kpg is None:
+        return ""
+    if kpg > PURPLE_STAR_ABOVE:
+        return emoji_map.get(PURPLE_STAR_EMOJI_NAME, STAR_EMOJI)
+    if kpg > STAR_ABOVE:
+        return STAR_EMOJI
+    return ""
+
+
+def build_description(active, names, ratios, emoji_map):
     pieces = []
     used = 0
     for uuid in active:
         name = names.get(uuid, uuid)
         # Escape Discord's formatting characters (like _ and *) so names can't break the text
         shown = discord.utils.escape_markdown(name)
-        is_gold = uuid in gold
-        own_emoji = emoji_map.get(name.lower(), "")    # the server emoji named after this player
-        if is_gold or own_emoji:
-            shown = "**" + shown + "**"                # gold players and players with an emoji are bold
-        extras = []
-        if is_gold:
-            extras.append(GOLD_EMOJI)                  # the star always comes first
-        if own_emoji:
-            extras.append(own_emoji)
-        if extras:
-            shown += " " + " ".join(extras)
+        star = star_for(ratios.get(uuid), emoji_map)
+        if star:
+            shown = "**" + shown + "** " + star        # starred players are bold, with their star after the name
         cost = len(shown) + 2
         if used + cost > TEXT_BUDGET:
             break
@@ -400,7 +406,7 @@ def find_parties(active, deadline):
     return parties, len(results), visible
 
 
-def build_party_description(parties):
+def build_party_description(parties, ratios, emoji_map):
     ordered = sorted(
         parties.values(),
         key=lambda p: (-len(p["members"]), (p["leader"][1] if p["leader"] else "").lower()),
@@ -411,7 +417,12 @@ def build_party_description(parties):
         leader_id = party["leader"][0] if party["leader"] else None
         members = sorted(party["members"], key=lambda m: (m[0] != leader_id, m[1].lower()))
         # plain names, leader first; escape Discord's formatting characters so names can't break the text
-        line = "- " + ", ".join(discord.utils.escape_markdown(name) for _uuid, name in members)
+        shown = []
+        for uuid, name in members:
+            text = discord.utils.escape_markdown(name)
+            star = star_for(ratios.get(uuid), emoji_map)
+            shown.append("**" + text + "** " + star if star else text)   # starred players are bold, like in the Active Players list
+        line = "- " + ", ".join(shown)
         cost = len(line) + 1
         if used + cost > TEXT_BUDGET:
             break
@@ -578,33 +589,42 @@ def main():
     active.sort(key=lambda n: fresh[n], reverse=True)
     print("Active players:", len(active))
 
-    # 6. Star: look up lifetime kills per game for active players we don't know yet
+    # 6. Stars: look up lifetime kills per game for active players we don't know yet
     ratios = state["ratios"]
     now = time.time()
-    stale = [
-        n for n in active
-        if n not in ratios or now - ratios[n].get("t", 0) > RATIO_REFRESH_HOURS * 3600
-    ]
+
+    def needs_ratio(uuid):
+        return uuid not in ratios or now - ratios[uuid].get("t", 0) > RATIO_REFRESH_HOURS * 3600
+
+    ratio_deadline = started + (TIME_BUDGET_MINUTES + 3) * 60
+    stale = [n for n in active if needs_ratio(n)]
     if stale:
         print("Looking up lifetime kills per game for:", len(stale))
-        got = run_batches(stale, lifetime_query, parse_ratio, started + (TIME_BUDGET_MINUTES + 3) * 60)
+        got = run_batches(stale, lifetime_query, parse_ratio, ratio_deadline)
         for uuid, kpg in got.items():
             ratios[uuid] = {"kpg": kpg, "t": now}
-    gold = {
-        n for n in active
-        if (ratios.get(n) or {}).get("kpg") is not None and ratios[n]["kpg"] > GOLD_ABOVE
-    }
-    print("Gold players:", len(gold))
+    print("Players above %s kills per game: %d | above %s: %d" % (
+        STAR_ABOVE, sum(1 for n in active if ((ratios.get(n) or {}).get("kpg") or 0) > STAR_ABOVE),
+        PURPLE_STAR_ABOVE, sum(1 for n in active if ((ratios.get(n) or {}).get("kpg") or 0) > PURPLE_STAR_ABOVE)))
 
     # 7. Parties: which of the active players are in a party? (uses the same active list as above)
     parties = {}
     parties_ok = False
+    party_ids = set()
     try:
         if active:
-            parties, answered, visible = find_parties(active, started + (TIME_BUDGET_MINUTES + 3) * 60)
+            parties, answered, visible = find_parties(active, ratio_deadline)
             print("Active players with party info: %d of %d | parties found: %d"
                   % (visible, len(active), len(parties)))
             parties_ok = answered > 0              # if nothing answered, keep the old message as it is
+            # Party members (even ones who aren't active) get stars too, so look up the ones we don't know yet
+            party_ids = {u for party in parties.values() for u, _name in party["members"] if clean_uuid(u)}
+            need = [u for u in party_ids if needs_ratio(u)]
+            if need:
+                print("Looking up lifetime kills per game for party members:", len(need))
+                got = run_batches(need, lifetime_query, parse_ratio, ratio_deadline)
+                for uuid, kpg in got.items():
+                    ratios[uuid] = {"kpg": kpg, "t": now}
         else:
             parties_ok = True                      # nobody active, so there are no active parties
     except Exception as error:
@@ -614,14 +634,14 @@ def main():
     def make_embed(emoji_map):
         return discord.Embed(
             title=TITLE,
-            description=build_description(active, names, gold, emoji_map),
+            description=build_description(active, names, ratios, emoji_map),
             color=0x00E5FF,
         )
 
-    def make_party_embed(_emoji_map):
+    def make_party_embed(emoji_map):
         return discord.Embed(
             title=PARTY_TITLE,
-            description=build_party_description(parties),
+            description=build_party_description(parties, ratios, emoji_map),
             color=0x00E5FF,
         )
 
@@ -640,7 +660,7 @@ def main():
             new_kills[uuid] = old_kills[uuid]
     save_state({
         "kills": new_kills,
-        "ratios": {n: r for n, r in ratios.items() if n in names},
+        "ratios": {n: r for n, r in ratios.items() if n in names or n in party_ids},
         "updated": int(time.time()),
     })
 
