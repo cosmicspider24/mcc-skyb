@@ -43,6 +43,9 @@ RATIO_REFRESH_HOURS = 24    # how often to re-check a player's lifetime kills pe
 STAR_EMOJI = "\U0001F31F"   # the normal star
 FIRE_EMOJI = "\U0001F525"   # normal fire: only used if the Fire_Blue server emoji is missing
 FIRE_BLUE_EMOJI_NAME = "fire_blue"       # name of the server emoji that goes after the player(s) who gained the most kills since the last check
+CLOWN_EMOJI = "\U0001F921"          # the clown, shown after the players in CLOWN_PLAYERS (Active Players list only)
+CLOWN_PLAYERS = ["Oliver_Piper"]     # usernames. A UUID also works here, and keeps working if the player changes their name.
+CLOWN_MATCHES = {x.lower() for x in CLOWN_PLAYERS}
 PURPLE_STAR_EMOJI_NAME = "purple_star"   # name of the server emoji used above PURPLE_STAR_ABOVE (if it is missing, the normal star is used)
 TEXT_BUDGET = 3900          # keeps the message under Discord's size limit
 SEPARATOR = " | "           # goes between names (keep a space on both sides so two pipes never touch: Discord turns || into a spoiler)
@@ -375,6 +378,8 @@ def build_description(active, names, ratios, emoji_map, fire=()):
             shown = "**" + shown + "** " + star        # starred players are bold, with their star after the name
         if uuid in fire:
             shown += " " + emoji_map.get(FIRE_BLUE_EMOJI_NAME, FIRE_EMOJI)   # the biggest gain since the last check (after the star)
+        if uuid.lower() in CLOWN_MATCHES or name.lower() in CLOWN_MATCHES:
+            shown += " " + CLOWN_EMOJI                 # last, after any star and fire
         cost = len(shown) + len(SEPARATOR)
         if used + cost > TEXT_BUDGET:
             break
