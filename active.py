@@ -24,16 +24,24 @@ STATE_FILE = os.path.join(HERE, "state.json")      # the bot's notes between run
 # ============================================================
 STAT_KEY = "sky_battle_quads_players_killed"    # daily kills
 GAMES_KEY = "sky_battle_quads_games_played"     # lifetime games
+SKY_LORD_KEY = "sky_battle_quads_sky_lord"      # lifetime Sky Lords (games with 10+ kills)
+TEAM_CRUSHER_KEY = "sky_battle_quads_team_crusher"   # lifetime Team Crushers
 
 # Lifetime kills-per-game tiers (above the number, not equal to it):
 STAR_ABOVE = 2            # above this: a star
 PURPLE_STAR_ABOVE = 3     # above this: the Purple_Star server emoji instead of the star
+
+# The Red_Star needs ALL THREE of these at once (it replaces the purple star):
+RED_STAR_KPG = 3.25             # lifetime kills per game: this or higher
+RED_STAR_SKY_LORDS = 100        # lifetime Sky Lords: this or more
+RED_STAR_TEAM_CRUSHERS = 1000   # lifetime Team Crushers: MORE than this
 
 TITLE = "Sky Battle Quads - Active Players"
 PARTY_TITLE = "Sky Battle Quads - Active Public Parties"
 OLD_TITLES = {PARTY_TITLE: ["Sky Battle Quads - Active Parties"]}   # earlier names of a post: edit it instead of posting a new one
 
 BATCH_SIZE = 50             # players per request
+LIFETIME_BATCH_SIZE = 30    # players per request for lifetime stats (4 stats each, so smaller groups)
 PARALLEL_REQUESTS = 2       # requests sent at the same time (the API refused 4)
 PAUSE_SECONDS = 2           # small wait after each request
 RESOLVE_BUDGET_MINUTES = 8  # most time spent turning usernames into UUIDs in one run
@@ -43,10 +51,10 @@ RATIO_REFRESH_HOURS = 24    # how often to re-check a player's lifetime kills pe
 STAR_EMOJI = "\U0001F31F"   # the normal star
 FIRE_EMOJI = "\U0001F525"   # normal fire: only used if the Fire_Blue server emoji is missing
 FIRE_BLUE_EMOJI_NAME = "fire_blue"       # name of the server emoji that goes after the player(s) who gained the most kills since the last check
-CLOWN_EMOJI = "\U0001F921"          # the clown, shown after the players in CLOWN_PLAYERS (Active Players list only)
-CLOWN_PLAYERS = ["Oliver_Piper"]     # usernames. A UUID also works here, and keeps working if the player changes their name.
-CLOWN_MATCHES = {x.lower() for x in CLOWN_PLAYERS}
 PURPLE_STAR_EMOJI_NAME = "purple_star"   # name of the server emoji used above PURPLE_STAR_ABOVE (if it is missing, the normal star is used)
+RED_STAR_EMOJI_NAME = "red_star"         # name of the server emoji for the red star (if it is missing, the purple star is used)
+TEAM_CRUSHER_EMOJI_NAME = "team_crusher" # shown next to players who got a Team Crusher since the last check
+SKY_LORD_EMOJI_NAME = "sky_lord"         # shown next to players who got a Sky Lord since the last check
 TEXT_BUDGET = 3900          # keeps the message under Discord's size limit
 SEPARATOR = " | "           # goes between names (keep a space on both sides so two pipes never touch: Discord turns || into a spoiler)
 # ============================================================
@@ -175,8 +183,10 @@ def lifetime_query(batch):
         parts.append(
             'p%d: player(uuid: "%s") { statistics { '
             'kills: rotationValue(rotation: LIFETIME, statisticKey: "%s") '
-            'games: rotationValue(rotation: LIFETIME, statisticKey: "%s") } }'
-            % (i, uuid, STAT_KEY, GAMES_KEY)
+            'games: rotationValue(rotation: LIFETIME, statisticKey: "%s") '
+            'lords: rotationValue(rotation: LIFETIME, statisticKey: "%s") '
+            'crushers: rotationValue(rotation: LIFETIME, statisticKey: "%s") } }'
+            % (i, uuid, STAT_KEY, GAMES_KEY, SKY_LORD_KEY, TEAM_CRUSHER_KEY)
         )
     return "query {\n" + "\n".join(parts) + "\n}"
 
@@ -197,12 +207,12 @@ def parse_daily(player):
 
 
 def parse_ratio(player):
+    """Lifetime numbers: kills per game, Sky Lords and Team Crushers (None where unknown)."""
     stats = player.get("statistics") or {}
     kills = stats.get("kills")
     games = stats.get("games")
-    if kills is not None and games:
-        return round(kills / games, 3)
-    return None
+    kpg = round(kills / games, 3) if (kills is not None and games) else None
+    return {"kpg": kpg, "sl": stats.get("lords"), "tc": stats.get("crushers")}
 
 
 def party_query(batch):
@@ -240,9 +250,9 @@ def parse_party(player):
     return {"visible": True, "party": {"leader": leader, "members": members}}
 
 
-def run_batches(items, make_query, parse, deadline):
+def run_batches(items, make_query, parse, deadline, size=BATCH_SIZE):
     """Look things up in groups. Returns {lowercase item: parsed result}."""
-    batches = [items[i:i + BATCH_SIZE] for i in range(0, len(items), BATCH_SIZE)]
+    batches = [items[i:i + size] for i in range(0, len(items), size)]
 
     def work(batch):
         if time.time() > deadline:
@@ -356,9 +366,16 @@ def migrate_state(state, name_to_uuid, players):
 # ------------------------------------------------------------
 def star_for(ratio_info, emoji_map):
     """Which star a player gets, from their lifetime kills per game ('' for none)."""
-    kpg = (ratio_info or {}).get("kpg")
+    info = ratio_info or {}
+    kpg = info.get("kpg")
     if kpg is None:
         return ""
+    lords = info.get("sl")
+    crushers = info.get("tc")
+    if (kpg >= RED_STAR_KPG
+            and lords is not None and lords >= RED_STAR_SKY_LORDS
+            and crushers is not None and crushers > RED_STAR_TEAM_CRUSHERS):
+        return emoji_map.get(RED_STAR_EMOJI_NAME, emoji_map.get(PURPLE_STAR_EMOJI_NAME, STAR_EMOJI))
     if kpg > PURPLE_STAR_ABOVE:
         return emoji_map.get(PURPLE_STAR_EMOJI_NAME, STAR_EMOJI)
     if kpg > STAR_ABOVE:
@@ -366,7 +383,17 @@ def star_for(ratio_info, emoji_map):
     return ""
 
 
-def build_description(active, names, ratios, emoji_map, fire=()):
+def extras_for(uuid, emoji_map, crushers, lords):
+    """Emojis for a Team Crusher and/or Sky Lord gained since the last check ('' for none)."""
+    text = ""
+    if uuid in crushers and emoji_map.get(TEAM_CRUSHER_EMOJI_NAME):
+        text += " " + emoji_map[TEAM_CRUSHER_EMOJI_NAME]
+    if uuid in lords and emoji_map.get(SKY_LORD_EMOJI_NAME):
+        text += " " + emoji_map[SKY_LORD_EMOJI_NAME]
+    return text
+
+
+def build_description(active, names, ratios, emoji_map, fire=(), crushers=(), lords=()):
     pieces = []
     used = 0
     for uuid in active:
@@ -378,8 +405,7 @@ def build_description(active, names, ratios, emoji_map, fire=()):
             shown = "**" + shown + "** " + star        # starred players are bold, with their star after the name
         if uuid in fire:
             shown += " " + emoji_map.get(FIRE_BLUE_EMOJI_NAME, FIRE_EMOJI)   # the biggest gain since the last check (after the star)
-        if uuid.lower() in CLOWN_MATCHES or name.lower() in CLOWN_MATCHES:
-            shown += " " + CLOWN_EMOJI                 # last, after any star and fire
+        shown += extras_for(uuid, emoji_map, crushers, lords)               # then Team Crusher, then Sky Lord
         cost = len(shown) + len(SEPARATOR)
         if used + cost > TEXT_BUDGET:
             break
@@ -431,7 +457,7 @@ def build_party_description(parties, ratios, emoji_map):
         for uuid, name in members:
             text = discord.utils.escape_markdown(name)
             star = star_for(ratios.get(uuid), emoji_map)
-            shown.append("**" + text + "** " + star if star else text)   # starred players are bold, like in the Active Players list
+            shown.append("**" + text + "** " + star if star else text)   # starred players are bold, like in the Active Players list (stars only, no other emojis)
         line = "- " + SEPARATOR.join(shown)
         cost = len(line) + 1
         if used + cost > TEXT_BUDGET:
@@ -607,15 +633,25 @@ def main():
     now = time.time()
 
     def needs_ratio(uuid):
-        return uuid not in ratios or now - ratios[uuid].get("t", 0) > RATIO_REFRESH_HOURS * 3600
+        # also re-checked once if the saved notes are from before Sky Lords / Team Crushers were tracked
+        return (uuid not in ratios or "sl" not in ratios[uuid]
+                or now - ratios[uuid].get("t", 0) > RATIO_REFRESH_HOURS * 3600)
 
     ratio_deadline = started + (TIME_BUDGET_MINUTES + 3) * 60
-    stale = [n for n in active if needs_ratio(n)]
-    if stale:
-        print("Looking up lifetime kills per game for:", len(stale))
-        got = run_batches(stale, lifetime_query, parse_ratio, ratio_deadline)
-        for uuid, kpg in got.items():
-            ratios[uuid] = {"kpg": kpg, "t": now}
+    new_crushers = set()      # got a Team Crusher since the last check
+    new_lords = set()         # got a Sky Lord since the last check
+    if active:
+        # Active players are re-checked every run so we can see new Sky Lords / Team Crushers
+        print("Looking up lifetime stats for active players:", len(active))
+        got = run_batches(active, lifetime_query, parse_ratio, ratio_deadline, LIFETIME_BATCH_SIZE)
+        for uuid, info in got.items():
+            before = ratios.get(uuid) or {}
+            if before.get("tc") is not None and info["tc"] is not None and info["tc"] > before["tc"]:
+                new_crushers.add(uuid)
+            if before.get("sl") is not None and info["sl"] is not None and info["sl"] > before["sl"]:
+                new_lords.add(uuid)
+            ratios[uuid] = {"kpg": info["kpg"], "sl": info["sl"], "tc": info["tc"], "t": now}
+        print("New Team Crushers: %d | new Sky Lords: %d" % (len(new_crushers), len(new_lords)))
     print("Players above %s kills per game: %d | above %s: %d" % (
         STAR_ABOVE, sum(1 for n in active if ((ratios.get(n) or {}).get("kpg") or 0) > STAR_ABOVE),
         PURPLE_STAR_ABOVE, sum(1 for n in active if ((ratios.get(n) or {}).get("kpg") or 0) > PURPLE_STAR_ABOVE)))
@@ -635,9 +671,9 @@ def main():
             need = [u for u in party_ids if needs_ratio(u)]
             if need:
                 print("Looking up lifetime kills per game for party members:", len(need))
-                got = run_batches(need, lifetime_query, parse_ratio, ratio_deadline)
-                for uuid, kpg in got.items():
-                    ratios[uuid] = {"kpg": kpg, "t": now}
+                got = run_batches(need, lifetime_query, parse_ratio, ratio_deadline, LIFETIME_BATCH_SIZE)
+                for uuid, info in got.items():
+                    ratios[uuid] = {"kpg": info["kpg"], "sl": info["sl"], "tc": info["tc"], "t": now}
         else:
             parties_ok = True                      # nobody active, so there are no active parties
     except Exception as error:
@@ -647,7 +683,7 @@ def main():
     def make_embed(emoji_map):
         return discord.Embed(
             title=TITLE,
-            description=build_description(active, names, ratios, emoji_map, fire),
+            description=build_description(active, names, ratios, emoji_map, fire, new_crushers, new_lords),
             color=0x00E5FF,
         )
 
