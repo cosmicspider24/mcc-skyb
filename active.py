@@ -67,7 +67,8 @@ WINS_EMOJI_NAME = "3wins"
 FALLEN_EMOJI_NAME = "obtained_fallenwarrior"
 ASSISTS_EMOJI_NAME = "10assists"
 SKY_LORD_EMOJI_NAME = "obtained_skylord"         # shown next to players who got a Sky Lord since the last check
-TEXT_BUDGET = 3900          # keeps the message under Discord's size limit
+EMOJI_HINT = "You can click/tap on the emojis to see what they mean."   # shown above the Updated line when players are listed
+TEXT_BUDGET = 3800          # keeps the message under Discord's size limit
 GLUE = "\u00a0"             # a space that never breaks across lines: keeps a name and its emojis together
 SEPARATOR = GLUE + "| "     # goes between names (a space on both sides so two pipes never touch: Discord turns || into a spoiler; the pipe stays on the line of the name before it)
 # ============================================================
@@ -440,6 +441,7 @@ def build_description(active, names, ratios, emoji_map, fire=(), badges=()):
         body = SEPARATOR.join(pieces)
         if len(active) > len(pieces):
             body += "\n...and %d more" % (len(active) - len(pieces))
+        body += "\n\n" + EMOJI_HINT
     else:
         body = "Nobody notable is active."
 
