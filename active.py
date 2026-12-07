@@ -442,10 +442,12 @@ def build_description(active, names, ratios, emoji_map, fire=(), badges=()):
         if len(active) > len(pieces):
             body += "\n...and %d more" % (len(active) - len(pieces))
         body += "\n\n" + EMOJI_HINT
+        gap = "\n"                                  # no blank line between the hint and the Updated line
     else:
         body = "Nobody notable is active."
+        gap = "\n\n"
 
-    return body + "\n\nUpdated <t:%d:R>." % int(time.time())
+    return body + gap + "Updated <t:%d:R>." % int(time.time())
 
 
 def find_parties(active, deadline):
