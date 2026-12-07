@@ -50,11 +50,12 @@ RATIO_REFRESH_HOURS = 24    # how often to re-check a player's lifetime kills pe
 
 STAR_EMOJI = "\U0001F31F"   # the normal star
 FIRE_EMOJI = "\U0001F525"   # normal fire: only used if the Fire_Blue server emoji is missing
-FIRE_BLUE_EMOJI_NAME = "fire_blue"       # name of the server emoji that goes after the player(s) who gained the most kills since the last check
-PURPLE_STAR_EMOJI_NAME = "purple_star"   # name of the server emoji used above PURPLE_STAR_ABOVE (if it is missing, the normal star is used)
-RED_STAR_EMOJI_NAME = "red_star"         # name of the server emoji for the red star (if it is missing, the purple star is used)
-TEAM_CRUSHER_EMOJI_NAME = "team_crusher" # shown next to players who got a Team Crusher since the last check
-SKY_LORD_EMOJI_NAME = "sky_lord"         # shown next to players who got a Sky Lord since the last check
+FIRE_BLUE_EMOJI_NAME = "fastest_killer"       # name of the server emoji that goes after the player(s) who gained the most kills since the last check
+STAR_EMOJI_NAME = "2kpg"                 # name of the server emoji for the normal star (if it is missing, the plain star emoji is used)
+PURPLE_STAR_EMOJI_NAME = "3_kpg"         # name of the server emoji used above PURPLE_STAR_ABOVE (if it is missing, the normal star is used)
+RED_STAR_EMOJI_NAME = "3pt25kpg_100skylord_1000aces"         # name of the server emoji for the red star (if it is missing, the purple star is used)
+TEAM_CRUSHER_EMOJI_NAME = "obtained_ace" # shown next to players who got a Team Crusher since the last check
+SKY_LORD_EMOJI_NAME = "obtained_skylord"         # shown next to players who got a Sky Lord since the last check
 TEXT_BUDGET = 3900          # keeps the message under Discord's size limit
 SEPARATOR = " | "           # goes between names (keep a space on both sides so two pipes never touch: Discord turns || into a spoiler)
 # ============================================================
@@ -375,11 +376,11 @@ def star_for(ratio_info, emoji_map):
     if (kpg >= RED_STAR_KPG
             and lords is not None and lords >= RED_STAR_SKY_LORDS
             and crushers is not None and crushers > RED_STAR_TEAM_CRUSHERS):
-        return emoji_map.get(RED_STAR_EMOJI_NAME, emoji_map.get(PURPLE_STAR_EMOJI_NAME, STAR_EMOJI))
+        return emoji_map.get(RED_STAR_EMOJI_NAME, emoji_map.get(PURPLE_STAR_EMOJI_NAME, emoji_map.get(STAR_EMOJI_NAME, STAR_EMOJI)))
     if kpg > PURPLE_STAR_ABOVE:
-        return emoji_map.get(PURPLE_STAR_EMOJI_NAME, STAR_EMOJI)
+        return emoji_map.get(PURPLE_STAR_EMOJI_NAME, emoji_map.get(STAR_EMOJI_NAME, STAR_EMOJI))
     if kpg > STAR_ABOVE:
-        return STAR_EMOJI
+        return emoji_map.get(STAR_EMOJI_NAME, STAR_EMOJI)
     return ""
 
 
