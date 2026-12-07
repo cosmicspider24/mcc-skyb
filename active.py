@@ -68,7 +68,8 @@ FALLEN_EMOJI_NAME = "obtained_fallenwarrior"
 ASSISTS_EMOJI_NAME = "10assists"
 SKY_LORD_EMOJI_NAME = "obtained_skylord"         # shown next to players who got a Sky Lord since the last check
 TEXT_BUDGET = 3900          # keeps the message under Discord's size limit
-SEPARATOR = " | "           # goes between names (keep a space on both sides so two pipes never touch: Discord turns || into a spoiler)
+GLUE = "\u00a0"             # a space that never breaks across lines: keeps a name and its emojis together
+SEPARATOR = GLUE + "| "     # goes between names (a space on both sides so two pipes never touch: Discord turns || into a spoiler; the pipe stays on the line of the name before it)
 # ============================================================
 
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -412,7 +413,7 @@ def extras_for(uuid, emoji_map, badges):
     text = ""
     for emoji_name, earned in badges:
         if uuid in earned and emoji_map.get(emoji_name):
-            text += " " + emoji_map[emoji_name]
+            text += GLUE + emoji_map[emoji_name]
     return text
 
 
@@ -425,9 +426,9 @@ def build_description(active, names, ratios, emoji_map, fire=(), badges=()):
         shown = discord.utils.escape_markdown(name)
         star = star_for(ratios.get(uuid), emoji_map)
         if star:
-            shown = "**" + shown + "** " + star        # starred players are bold, with their star after the name
+            shown = "**" + shown + "**" + GLUE + star   # starred players are bold, with their star after the name
         if uuid in fire:
-            shown += " " + emoji_map.get(FIRE_BLUE_EMOJI_NAME, FIRE_EMOJI)   # the biggest gain since the last check (after the star)
+            shown += GLUE + emoji_map.get(FIRE_BLUE_EMOJI_NAME, FIRE_EMOJI)   # the biggest gain since the last check (after the star)
         shown += extras_for(uuid, emoji_map, badges)                        # then the badge emojis
         cost = len(shown) + len(SEPARATOR)
         if used + cost > TEXT_BUDGET:
@@ -480,7 +481,7 @@ def build_party_description(parties, ratios, emoji_map):
         for uuid, name in members:
             text = discord.utils.escape_markdown(name)
             star = star_for(ratios.get(uuid), emoji_map)
-            shown.append("**" + text + "** " + star if star else text)   # starred players are bold, like in the Active Players list (stars only, no other emojis)
+            shown.append("**" + text + "**" + GLUE + star if star else text)   # starred players are bold, like in the Active Players list (stars only, no other emojis)
         line = "- " + SEPARATOR.join(shown)
         cost = len(line) + 1
         if used + cost > TEXT_BUDGET:
