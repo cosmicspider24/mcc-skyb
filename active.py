@@ -31,13 +31,23 @@ FALLEN_KEY = "sky_battle_quads_fallen_warrior"       # lifetime Fallen Warriors
 ASSISTS_KEY = "sky_battle_quads_player_kills_assisted"   # lifetime kill assists
 
 # Lifetime kills-per-game tiers (above the number, not equal to it):
-STAR_ABOVE = 2            # above this: a star
-PURPLE_STAR_ABOVE = 2.8   # above this: the 3KPG server emoji instead of the normal star
+# The little red star (below the red star, above the purple one) needs BOTH of these:
+LITTLE_RED_KDR = 5              # lifetime kills divided by deaths (deaths = games played minus 1st place finishes): this or higher
+LITTLE_RED_SKY_LORDS = 100      # lifetime Sky Lords: this or more
+
+# A player gets the star if they meet ANY ONE of its three numbers (this many or more):
+STAR_KPG = 2                    # lifetime kills per game
+STAR_SKY_LORDS = 25             # lifetime Sky Lords
+STAR_TEAM_CRUSHERS = 250        # lifetime Team Crushers (aces)
+# ...and the purple star (it replaces the normal star) with ANY ONE of these:
+PURPLE_STAR_KPG = 2.75
+PURPLE_STAR_SKY_LORDS = 50
+PURPLE_STAR_TEAM_CRUSHERS = 500
 
 # The Red_Star needs ALL THREE of these at once (it replaces the purple star):
 RED_STAR_KPG = 3.25             # lifetime kills per game: this or higher
 RED_STAR_SKY_LORDS = 100        # lifetime Sky Lords: this or more
-RED_STAR_TEAM_CRUSHERS = 1000   # lifetime Team Crushers: MORE than this
+RED_STAR_TEAM_CRUSHERS = 750    # lifetime Team Crushers: MORE than this
 
 # Emojis for what happened since the last check (Active Players list only):
 WINS_NEEDED = 3                 # this many 1st place finishes or more: the 3WINS emoji
@@ -59,9 +69,10 @@ RATIO_REFRESH_HOURS = 24    # how often to re-check a player's lifetime kills pe
 STAR_EMOJI = "\U0001F31F"   # the normal star
 FIRE_EMOJI = "\U0001F525"   # normal fire: only used if the Fire_Blue server emoji is missing
 FIRE_BLUE_EMOJI_NAME = "fastest_killer"       # name of the server emoji that goes after the player(s) who gained the most kills since the last check
-STAR_EMOJI_NAME = "2kpg"                 # name of the server emoji for the normal star (if it is missing, the plain star emoji is used)
-PURPLE_STAR_EMOJI_NAME = "2pt8kpg"         # name of the server emoji used above PURPLE_STAR_ABOVE (if it is missing, the normal star is used)
-RED_STAR_EMOJI_NAME = "3pt25kpg_100skylord_1000aces"         # name of the server emoji for the red star (if it is missing, the purple star is used)
+STAR_EMOJI_NAME = "2kpg_or_25skylord_or_250aces"                 # name of the server emoji for the normal star (if it is missing, the plain star emoji is used)
+LITTLE_RED_EMOJI_NAME = "5kdr_100skylord"   # name of the server emoji for the little red star (if it is missing, the purple star is used)
+PURPLE_STAR_EMOJI_NAME = "2pt75kpg_or_50skylord_or_500aces"   # name of the server emoji for the purple star (if it is missing, the normal star is used)
+RED_STAR_EMOJI_NAME = "3pt25kpg_100skylord_750aces"         # name of the server emoji for the red star (if it is missing, the purple star is used)
 TEAM_CRUSHER_EMOJI_NAME = "obtained_ace" # shown next to players who got a Team Crusher since the last check
 WINS_EMOJI_NAME = "3wins"
 FALLEN_EMOJI_NAME = "obtained_fallenwarrior"
@@ -230,13 +241,16 @@ def parse_ratio(player):
     kills = stats.get("kills")
     games = stats.get("games")
     kpg = round(kills / games, 3) if (kills is not None and games) else None
-    return {"kpg": kpg, "sl": stats.get("lords"), "tc": stats.get("crushers"),
+    wins = stats.get("wins")
+    deaths = (games - wins) if (games is not None and wins is not None) else None   # a game that is not a win counts as a death
+    kdr = round(kills / deaths, 3) if (kills is not None and deaths is not None and deaths > 0) else None
+    return {"kpg": kpg, "kdr": kdr, "sl": stats.get("lords"), "tc": stats.get("crushers"),
             "w": stats.get("wins"), "fw": stats.get("fallen"), "as": stats.get("assists")}
 
 
 def lifetime_entry(info, now):
     """What gets saved for a player between runs."""
-    return {"kpg": info["kpg"], "sl": info["sl"], "tc": info["tc"],
+    return {"kpg": info["kpg"], "kdr": info["kdr"], "sl": info["sl"], "tc": info["tc"],
             "w": info["w"], "fw": info["fw"], "as": info["as"], "t": now}
 
 
@@ -390,20 +404,30 @@ def migrate_state(state, name_to_uuid, players):
 #  The Discord message
 # ------------------------------------------------------------
 def star_for(ratio_info, emoji_map):
-    """Which star a player gets, from their lifetime kills per game ('' for none)."""
+    """Which star a player gets, from their lifetime numbers ('' for none)."""
     info = ratio_info or {}
     kpg = info.get("kpg")
-    if kpg is None:
-        return ""
     lords = info.get("sl")
     crushers = info.get("tc")
-    if (kpg >= RED_STAR_KPG
+    kdr = info.get("kdr")
+
+    def reached(kpg_needed, lords_needed, crushers_needed):
+        # ANY ONE of the three is enough (a missing number just doesn't count)
+        return ((kpg is not None and kpg >= kpg_needed)
+                or (lords is not None and lords >= lords_needed)
+                or (crushers is not None and crushers >= crushers_needed))
+
+    # Red star: ALL THREE at once
+    if (kpg is not None and kpg >= RED_STAR_KPG
             and lords is not None and lords >= RED_STAR_SKY_LORDS
             and crushers is not None and crushers > RED_STAR_TEAM_CRUSHERS):
         return emoji_map.get(RED_STAR_EMOJI_NAME, emoji_map.get(PURPLE_STAR_EMOJI_NAME, emoji_map.get(STAR_EMOJI_NAME, STAR_EMOJI)))
-    if kpg > PURPLE_STAR_ABOVE:
+    # Little red star: BOTH of these
+    if kdr is not None and kdr >= LITTLE_RED_KDR and lords is not None and lords >= LITTLE_RED_SKY_LORDS:
+        return emoji_map.get(LITTLE_RED_EMOJI_NAME, emoji_map.get(PURPLE_STAR_EMOJI_NAME, emoji_map.get(STAR_EMOJI_NAME, STAR_EMOJI)))
+    if reached(PURPLE_STAR_KPG, PURPLE_STAR_SKY_LORDS, PURPLE_STAR_TEAM_CRUSHERS):
         return emoji_map.get(PURPLE_STAR_EMOJI_NAME, emoji_map.get(STAR_EMOJI_NAME, STAR_EMOJI))
-    if kpg > STAR_ABOVE:
+    if reached(STAR_KPG, STAR_SKY_LORDS, STAR_TEAM_CRUSHERS):
         return emoji_map.get(STAR_EMOJI_NAME, STAR_EMOJI)
     return ""
 
@@ -662,7 +686,7 @@ def main():
 
     def needs_ratio(uuid):
         # also re-checked once if the saved notes are from before Sky Lords / Team Crushers were tracked
-        return (uuid not in ratios or "as" not in ratios[uuid]
+        return (uuid not in ratios or "kdr" not in ratios[uuid]
                 or now - ratios[uuid].get("t", 0) > RATIO_REFRESH_HOURS * 3600)
 
     ratio_deadline = started + (TIME_BUDGET_MINUTES + 3) * 60
@@ -688,9 +712,8 @@ def main():
               % (len(new_crushers), len(new_lords), len(new_fallen), len(new_wins), len(new_assists)))
     badges = [(TEAM_CRUSHER_EMOJI_NAME, new_crushers), (SKY_LORD_EMOJI_NAME, new_lords),
               (FALLEN_EMOJI_NAME, new_fallen), (WINS_EMOJI_NAME, new_wins), (ASSISTS_EMOJI_NAME, new_assists)]
-    print("Players above %s kills per game: %d | above %s: %d" % (
-        STAR_ABOVE, sum(1 for n in active if ((ratios.get(n) or {}).get("kpg") or 0) > STAR_ABOVE),
-        PURPLE_STAR_ABOVE, sum(1 for n in active if ((ratios.get(n) or {}).get("kpg") or 0) > PURPLE_STAR_ABOVE)))
+    stars = [star_for(ratios.get(n), {"red_star": "R"}) for n in active]
+    print("Active players with a star: %d" % sum(1 for x in stars if x))
 
     # 7. Parties: which of the active players are in a party? (uses the same active list as above)
     parties = {}

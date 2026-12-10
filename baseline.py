@@ -21,7 +21,7 @@ def main():
     players = active.load_players()
     ratios = state["ratios"]
 
-    todo = [uuid for uuid in players if "as" not in ratios.get(uuid, {})]
+    todo = [uuid for uuid in players if "kdr" not in ratios.get(uuid, {})]
     print("Players on the list: %d | already saved: %d | still to save: %d"
           % (len(players), len(players) - len(todo), len(todo)))
 
@@ -36,13 +36,13 @@ def main():
                                  deadline, active.LIFETIME_BATCH_SIZE)
         now = time.time()
         for uuid, info in got.items():
-            if "as" not in ratios.get(uuid, {}):       # never overwrite newer notes
+            if "kdr" not in ratios.get(uuid, {}):       # never overwrite newer notes
                 ratios[uuid] = active.lifetime_entry(info, now)
                 saved += 1
         active.save_state(state)                       # saved after every group, so nothing is lost
         print("Saved so far: %d of %d" % (saved, len(todo)))
 
-    left = len([u for u in players if "as" not in ratios.get(u, {})])
+    left = len([u for u in players if "kdr" not in ratios.get(u, {})])
     print("Done in %d seconds. Players still without saved stats: %d" % (time.time() - started, left))
     if left:
         print("Run this again to finish the rest.")
