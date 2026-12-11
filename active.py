@@ -37,11 +37,11 @@ LITTLE_RED_SKY_LORDS = 100      # lifetime Sky Lords: this or more
 
 # A player gets the star if they meet ANY ONE of its three numbers (this many or more):
 STAR_KPG = 2                    # lifetime kills per game
-STAR_SKY_LORDS = 25             # lifetime Sky Lords
-STAR_TEAM_CRUSHERS = 250        # lifetime Team Crushers (aces)
+STAR_SKY_LORDS = 15             # lifetime Sky Lords
+STAR_TEAM_CRUSHERS = 200        # lifetime Team Crushers (aces)
 # ...and the purple star (it replaces the normal star) with ANY ONE of these:
 PURPLE_STAR_KPG = 2.75
-PURPLE_STAR_SKY_LORDS = 50
+PURPLE_STAR_SKY_LORDS = 75
 PURPLE_STAR_TEAM_CRUSHERS = 500
 
 # The Red_Star needs ALL THREE of these at once (it replaces the purple star):
@@ -69,9 +69,9 @@ RATIO_REFRESH_HOURS = 24    # how often to re-check a player's lifetime kills pe
 STAR_EMOJI = "\U0001F31F"   # the normal star
 FIRE_EMOJI = "\U0001F525"   # normal fire: only used if the Fire_Blue server emoji is missing
 FIRE_BLUE_EMOJI_NAME = "fastest_killer"       # name of the server emoji that goes after the player(s) who gained the most kills since the last check
-STAR_EMOJI_NAME = "2kpg_or_25skylord_or_250aces"                 # name of the server emoji for the normal star (if it is missing, the plain star emoji is used)
+STAR_EMOJI_NAME = "2kpg_or_15skylord_or_200aces"                 # name of the server emoji for the normal star (if it is missing, the plain star emoji is used)
 LITTLE_RED_EMOJI_NAME = "5kdr_100skylord"   # name of the server emoji for the little red star (if it is missing, the purple star is used)
-PURPLE_STAR_EMOJI_NAME = "2pt75kpg_or_50skylord_or_500aces"   # name of the server emoji for the purple star (if it is missing, the normal star is used)
+PURPLE_STAR_EMOJI_NAME = "2pt75kpg_or_75skylord_or_500aces"   # name of the server emoji for the purple star (if it is missing, the normal star is used)
 RED_STAR_EMOJI_NAME = "3pt25kpg_100skylord_750aces"         # name of the server emoji for the red star (if it is missing, the purple star is used)
 TEAM_CRUSHER_EMOJI_NAME = "obtained_ace" # shown next to players who got a Team Crusher since the last check
 WINS_EMOJI_NAME = "3wins"
