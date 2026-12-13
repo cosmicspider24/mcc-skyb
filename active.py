@@ -49,10 +49,15 @@ RED_STAR_KPG = 3.25             # lifetime kills per game: this or higher
 RED_STAR_SKY_LORDS = 150        # lifetime Sky Lords: this or more
 RED_STAR_TEAM_CRUSHERS = 750    # lifetime Team Crushers: MORE than this
 
-# Emojis for what happened since the last check (Active Players list only):
-WINS_NEEDED = 3                 # this many 1st place finishes or more: the 3WINS emoji
-FALLEN_NEEDED = 1               # this many Fallen Warriors or more: the OBTAINED_FALLENWARRIOR emoji
-ASSISTS_NEEDED = 10             # this many assists or more: the 10ASSISTS emoji
+# Emojis for what happened since the last check (Active Players list only).
+# Each list is (how many gained since the last check, emoji name). A player gets ONLY the highest one they reach.
+# If the highest one's emoji is missing from the server, the next one down is used.
+KILLS_TIERS = [(50, "50kills")]                                        # kills gained (shown next to the fire emoji too)
+ACE_TIERS = [(1, "ace"), (2, "2_aces"), (3, "3_aces")]                 # Team Crushers gained
+SKY_LORD_TIERS = [(1, "skylord"), (2, "2_skylords"), (3, "3_skylords")]
+FALLEN_TIERS = [(1, "fallenwarrior"), (2, "2_fallenwarriors"), (3, "3_fallenwarriors")]
+WINS_TIERS = [(3, "3wins"), (5, "5wins")]                              # 1st place finishes gained
+ASSISTS_TIERS = [(10, "10assists")]
 
 TITLE = "Sky Battle Quads - Active Players"
 PARTY_TITLE = "Sky Battle Quads - Active Public Parties"
@@ -73,11 +78,6 @@ STAR_EMOJI_NAME = "2kpg_or_20skylord_or_200aces"                 # name of the s
 LITTLE_RED_EMOJI_NAME = "5kdr_100skylord"   # name of the server emoji for the little red star (if it is missing, the purple star is used)
 PURPLE_STAR_EMOJI_NAME = "2pt75kpg_or_75skylord_or_500aces"   # name of the server emoji for the purple star (if it is missing, the normal star is used)
 RED_STAR_EMOJI_NAME = "3pt25kpg_150skylord_750aces"         # name of the server emoji for the red star (if it is missing, the purple star is used)
-TEAM_CRUSHER_EMOJI_NAME = "obtained_ace" # shown next to players who got a Team Crusher since the last check
-WINS_EMOJI_NAME = "3wins"
-FALLEN_EMOJI_NAME = "obtained_fallenwarrior"
-ASSISTS_EMOJI_NAME = "10assists"
-SKY_LORD_EMOJI_NAME = "obtained_skylord"         # shown next to players who got a Sky Lord since the last check
 EMOJI_HINT = "You can click/tap on the emojis to see what they mean."   # shown above the Updated line when players are listed
 TEXT_BUDGET = 3800          # keeps the message under Discord's size limit
 GLUE = "\u00a0"             # a space that never breaks across lines: keeps a name and its emojis together
@@ -434,11 +434,14 @@ def star_for(ratio_info, emoji_map):
 
 def extras_for(uuid, emoji_map, badges):
     """Emojis for what a player got since the last check ('' for none).
-    badges = [(emoji name, set of players who earned it), ...] in the order they are shown."""
+    badges = [(tiers, {player: amount gained}), ...] in the order they are shown."""
     text = ""
-    for emoji_name, earned in badges:
-        if uuid in earned and emoji_map.get(emoji_name):
-            text += GLUE + emoji_map[emoji_name]
+    for tiers, gained in badges:
+        amount = gained.get(uuid, 0)
+        for needed, emoji_name in reversed(tiers):          # highest tier first
+            if amount >= needed and emoji_map.get(emoji_name):
+                text += GLUE + emoji_map[emoji_name]
+                break
     return text
 
 
@@ -690,28 +693,23 @@ def main():
                 or now - ratios[uuid].get("t", 0) > RATIO_REFRESH_HOURS * 3600)
 
     ratio_deadline = started + (TIME_BUDGET_MINUTES + 3) * 60
-    new_crushers = set()      # got a Team Crusher since the last check
-    new_lords = set()         # got a Sky Lord since the last check
-    new_fallen = set()        # got a Fallen Warrior since the last check
-    new_wins = set()          # won enough games since the last check
-    new_assists = set()       # got enough assists since the last check
-    # (saved key, how many more than last time it takes, who earned it)
-    tracked = [("tc", 1, new_crushers), ("sl", 1, new_lords), ("fw", FALLEN_NEEDED, new_fallen),
-               ("w", WINS_NEEDED, new_wins), ("as", ASSISTS_NEEDED, new_assists)]
+    # how much each active player gained since the last check: {saved key: {player: amount}}
+    gained = {"tc": {}, "sl": {}, "fw": {}, "w": {}, "as": {}}
     if active:
         # Active players are re-checked every run so we can see what they got since last time
         print("Looking up lifetime stats for active players:", len(active))
         got = run_batches(active, lifetime_query, parse_ratio, ratio_deadline, LIFETIME_BATCH_SIZE)
         for uuid, info in got.items():
             before = ratios.get(uuid) or {}
-            for key, needed, earned in tracked:
-                if before.get(key) is not None and info[key] is not None and info[key] - before[key] >= needed:
-                    earned.add(uuid)
+            for key, amounts in gained.items():
+                if before.get(key) is not None and info[key] is not None and info[key] > before[key]:
+                    amounts[uuid] = info[key] - before[key]
             ratios[uuid] = lifetime_entry(info, now)
-        print("New Team Crushers: %d | Sky Lords: %d | Fallen Warriors: %d | 3+ wins: %d | 10+ assists: %d"
-              % (len(new_crushers), len(new_lords), len(new_fallen), len(new_wins), len(new_assists)))
-    badges = [(TEAM_CRUSHER_EMOJI_NAME, new_crushers), (SKY_LORD_EMOJI_NAME, new_lords),
-              (FALLEN_EMOJI_NAME, new_fallen), (WINS_EMOJI_NAME, new_wins), (ASSISTS_EMOJI_NAME, new_assists)]
+        print("Players with new Team Crushers: %d | Sky Lords: %d | Fallen Warriors: %d | wins: %d | assists: %d"
+              % tuple(len(gained[k]) for k in ("tc", "sl", "fw", "w", "as")))
+    # the order the badge emojis are shown in (after the star and the fire emoji)
+    badges = [(KILLS_TIERS, gains), (ACE_TIERS, gained["tc"]), (SKY_LORD_TIERS, gained["sl"]),
+              (FALLEN_TIERS, gained["fw"]), (WINS_TIERS, gained["w"]), (ASSISTS_TIERS, gained["as"])]
     stars = [star_for(ratios.get(n), {"red_star": "R"}) for n in active]
     print("Active players with a star: %d" % sum(1 for x in stars if x))
 
