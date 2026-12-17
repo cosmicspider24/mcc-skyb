@@ -630,6 +630,13 @@ def main():
             print("Not converted yet (they may have changed their name):", ", ".join(waiting[:30]))
     migrate_state(state, name_to_uuid, players)
     old_kills = state["kills"]
+    # Players we could actually READ last time. Someone whose stats were off last time can't be compared:
+    # their saved numbers are old, so turning stats back on would look like a whole day of play in one check.
+    # (The very first run after this was added has no list yet, so it trusts everyone once.)
+    if isinstance(state.get("read"), list):
+        last_read = {clean_uuid(u) for u in state["read"]}
+    else:
+        last_read = set(old_kills)
 
     # 1. Work out which players to check
     try:
@@ -679,7 +686,9 @@ def main():
     active = [n for n, v in fresh.items() if n in old_kills and v > old_kills[n]]
     active.sort(key=lambda n: fresh[n], reverse=True)
     print("Active players:", len(active))
-    gains = {n: fresh[n] - old_kills[n] for n in active}
+    # Players we couldn't read last time are still listed, but get no fire / kill / badge emojis this time
+    # (we can't tell how much of their gain happened in the last 30 minutes), only their star.
+    gains = {n: fresh[n] - old_kills[n] for n in active if n in last_read}
     top_gain = max(gains.values()) if gains else 0
     fire = {n for n, gain in gains.items() if gain == top_gain}     # a tie gives everyone tied a fire
 
@@ -695,15 +704,21 @@ def main():
     ratio_deadline = started + (TIME_BUDGET_MINUTES + 3) * 60
     # how much each active player gained since the last check: {saved key: {player: amount}}
     gained = {"tc": {}, "sl": {}, "fw": {}, "w": {}, "as": {}}
-    if active:
+    # Players who just came back from hidden stats get their numbers saved as a fresh starting point
+    # (no badges this time), so a whole day of play can't show up as one check's worth.
+    # Those who are active are looked up anyway; this also covers visible players who aren't active.
+    active_set = set(active)
+    returning = [n for n in fresh if n in stats_on and n not in last_read and n not in active_set]
+    if active or returning:
         # Active players are re-checked every run so we can see what they got since last time
-        print("Looking up lifetime stats for active players:", len(active))
-        got = run_batches(active, lifetime_query, parse_ratio, ratio_deadline, LIFETIME_BATCH_SIZE)
+        print("Looking up lifetime stats for active players: %d (+%d just back from hidden stats)" % (len(active), len(returning)))
+        got = run_batches(active + returning, lifetime_query, parse_ratio, ratio_deadline, LIFETIME_BATCH_SIZE)
         for uuid, info in got.items():
             before = ratios.get(uuid) or {}
-            for key, amounts in gained.items():
-                if before.get(key) is not None and info[key] is not None and info[key] > before[key]:
-                    amounts[uuid] = info[key] - before[key]
+            if uuid in last_read:
+                for key, amounts in gained.items():
+                    if before.get(key) is not None and info[key] is not None and info[key] > before[key]:
+                        amounts[uuid] = info[key] - before[key]
             ratios[uuid] = lifetime_entry(info, now)
         print("Players with new Team Crushers: %d | Sky Lords: %d | Fallen Warriors: %d | wins: %d | assists: %d"
               % tuple(len(gained[k]) for k in ("tc", "sl", "fw", "w", "as")))
@@ -766,6 +781,7 @@ def main():
             new_kills[uuid] = old_kills[uuid]
     save_state({
         "kills": new_kills,
+        "read": [u for u in uuids if u in fresh],          # who we could read this time (used to ignore players coming back from hidden stats)
         "ratios": {n: r for n, r in ratios.items() if n in names or n in party_ids},
         "updated": int(time.time()),
     })
