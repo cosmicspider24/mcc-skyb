@@ -589,9 +589,90 @@ def post_to_discord(token, channel_id, posts):
 
 
 # ------------------------------------------------------------
+#  "Checking stats..." line (added under the "Updated ... ago" line while a run is working)
+# ------------------------------------------------------------
+CHECKING_LINE = "Checking stats..."
+CHECKING_RE = re.compile(r"\n" + re.escape(CHECKING_LINE) + r"\Z")
+
+
+def mark_checking(token, channel_id):
+    """Adds 'Checking stats...' under the last line of the existing posts.
+    Returns {message id: (title, text without the line, color)} so it can be taken off again."""
+    saved = {}
+    bot = discord.Client(intents=discord.Intents.default())
+
+    @bot.event
+    async def on_ready():
+        try:
+            channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
+            wanted = {TITLE, PARTY_TITLE}
+            wanted.update(OLD_TITLES.get(PARTY_TITLE, []))
+            done = set()
+            async for message in channel.history(limit=100):
+                if message.author.id != bot.user.id:
+                    continue
+                for e in message.embeds:
+                    if e.title in wanted and e.title not in done and e.description:
+                        done.add(e.title)
+                        clean = CHECKING_RE.sub("", e.description)       # (also clears a line left behind by a crashed run)
+                        new_text = clean + "\n" + CHECKING_LINE
+                        if new_text != e.description:
+                            await message.edit(embeds=[discord.Embed(title=e.title, description=new_text, color=e.color)])
+                        saved[message.id] = (e.title, clean, e.color)
+        except Exception as error:
+            print("Could not add the 'Checking stats...' line (carrying on):", repr(error))
+        finally:
+            await bot.close()
+
+    bot.run(token)
+    return saved
+
+
+def unmark_checking(token, channel_id, saved):
+    """Takes 'Checking stats...' off any post that still has it (a post this run replaced doesn't)."""
+    bot = discord.Client(intents=discord.Intents.default())
+
+    @bot.event
+    async def on_ready():
+        try:
+            channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
+            for message_id, (title, clean, color) in saved.items():
+                try:
+                    message = await channel.fetch_message(message_id)
+                    current = message.embeds[0].description if message.embeds else ""
+                    if current and CHECKING_RE.search(current):
+                        await message.edit(embeds=[discord.Embed(title=title, description=CHECKING_RE.sub("", current), color=color)])
+                except Exception as error:
+                    print("Could not take the line off a post:", repr(error))
+        finally:
+            await bot.close()
+
+    bot.run(token)
+
+
+def main():
+    token = setting("DISCORD_TOKEN")
+    channel_id = to_int(setting("CHANNEL_ID"))
+    saved = {}
+    if token and channel_id:
+        try:
+            saved = mark_checking(token, channel_id)
+        except Exception as error:
+            print("Could not add the 'Checking stats...' line (carrying on):", repr(error))
+    try:
+        run_update()
+    finally:
+        if saved:                                        # whether the run worked or not, no post keeps the line
+            try:
+                unmark_checking(token, channel_id, saved)
+            except Exception as error:
+                print("Could not take the 'Checking stats...' line off:", repr(error))
+
+
+# ------------------------------------------------------------
 #  Putting it all together
 # ------------------------------------------------------------
-def main():
+def run_update():
     token = setting("DISCORD_TOKEN")
     api_key = setting("MCC_API_KEY")
     channel_id = to_int(setting("CHANNEL_ID"))
