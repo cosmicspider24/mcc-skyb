@@ -59,11 +59,6 @@ FALLEN_TIERS = [(1, "fallenwarrior"), (2, "2_fallenwarriors"), (3, "3_fallenwarr
 WINS_TIERS = [(3, "3wins"), (5, "5wins")]                              # 1st place finishes gained
 ASSISTS_TIERS = [(10, "10assists")]
 
-# Players who are never shown anywhere (not in the Active Players list, not in the party list).
-# Put usernames (or UUIDs) here, in quotes, separated by commas.
-EXCLUDED_PLAYERS = ["SoulXSpider"]
-EXCLUDED = {x.lower() for x in EXCLUDED_PLAYERS}
-
 TITLE = "Sky Battle Quads - Active Players"
 PARTY_TITLE = "Sky Battle Quads - Active Public Parties"
 OLD_TITLES = {PARTY_TITLE: ["Sky Battle Quads - Active Parties"]}   # earlier names of a post: edit it instead of posting a new one
@@ -116,11 +111,6 @@ def to_int(text):
         return int(text)
     except (TypeError, ValueError):
         return 0
-
-
-def is_excluded(uuid, name):
-    """True for players listed in EXCLUDED_PLAYERS (matched by UUID or current username)."""
-    return str(uuid or "").lower() in EXCLUDED or str(name or "").lower() in EXCLUDED
 
 
 def clean_uuid(text):
@@ -499,12 +489,7 @@ def find_parties(active, deadline):
         party = info["party"]
         if not party:
             continue
-        # leave excluded players out of the party (a party left with fewer than 2 people isn't listed)
-        members = [m for m in party["members"] if not is_excluded(m[0], m[1])]
-        leader = party["leader"] if party["leader"] and not is_excluded(*party["leader"]) else None
-        if len(members) < 2:
-            continue
-        party = {"leader": leader, "members": members}
+        leader = party["leader"]
         key = leader[0] if leader else min(m[0] for m in party["members"])
         known = parties.get(key)
         if known is None or len(party["members"]) > len(known["members"]):
@@ -779,8 +764,7 @@ def run_update():
         old_kills = {}
 
     # 5. Who is active? (their kills went up since the last check)
-    active = [n for n, v in fresh.items()
-              if n in old_kills and v > old_kills[n] and not is_excluded(n, names.get(n))]
+    active = [n for n, v in fresh.items() if n in old_kills and v > old_kills[n]]
     active.sort(key=lambda n: fresh[n], reverse=True)
     print("Active players:", len(active))
     # Players we couldn't read last time are still listed, but get no fire / kill / badge emojis this time
