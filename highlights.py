@@ -26,6 +26,18 @@ MAX_TIED = 5                            # when more players than this are tied, 
 BUDGET_MINUTES = 20                     # stop looking players up after this long
 RUN_DELAY_MINUTES = 45                  # a run that starts up to 45 minutes after 5:00am still counts the day that just ended
 EMPTY = "-"
+# Emoji shown after the brackets when the top number reaches a tier: (number needed, server emoji name).
+# The highest tier reached is shown; if its emoji is missing from the server, the next one down is used.
+LINE_EMOJIS = {
+    "Most Wins": [(5, "5wins")],
+    "Most Assists": [(10, "10assists")],
+    "Most Sky Lords": [(1, "skylord"), (2, "2_skylords"), (3, "3_skylords")],
+    "Most Fallen Warriors": [(1, "fallenwarrior"), (2, "2_fallenwarriors"), (3, "3_fallenwarriors")],
+    "Most Aces": [(1, "ace"), (2, "2_aces"), (3, "3_aces")],
+}
+# One-time allowance: the one-time scan was run on this day, and nobody had played yet when it ran,
+# so the very first run is allowed to post that day's stats. It can only be used once.
+FIRST_POST_DAY = "2026-12-20"
 
 
 def stats_query(batch):
@@ -131,23 +143,40 @@ def ratio(value):
     return "%.2f" % value
 
 
-def show_names(names):
+def with_emoji(name, emoji_map):
+    """A name followed by the server emoji named after the player (if there is one), like the Top 10 bot does."""
+    text = discord.utils.escape_markdown(name)
+    emoji = emoji_map.get(name.lower())
+    return text + " " + emoji if emoji else text
+
+
+def show_names(names, emoji_map):
     names = sorted(names, key=str.lower)
-    shown = [discord.utils.escape_markdown(n) for n in names[:MAX_TIED]]
+    shown = [with_emoji(n, emoji_map) for n in names[:MAX_TIED]]
     text = ", ".join(shown)
     if len(names) > MAX_TIED:
         text += " and %d more" % (len(names) - MAX_TIED)
     return text
 
 
-def line(label, best, number_format):
+def make_line(label, best, number_format, emoji_map):
     if not best:
         return "%s - %s" % (label, EMPTY)
     value, names = best
-    return "%s - %s (%s)" % (label, number_format(value), show_names(names))
+    text = "%s - %s (%s)" % (label, number_format(value), show_names(names, emoji_map))
+    for needed, emoji_name in reversed(LINE_EMOJIS.get(label, [])):       # highest tier first
+        if value >= needed and emoji_map.get(emoji_name):
+            text += " " + emoji_map[emoji_name]
+            break
+    return text
 
 
-def build_text(rows, label_date):
+def build_text(rows, label_date, emoji_map=None):
+    emoji_map = emoji_map or {}
+
+    def line(label, best, number_format):
+        return make_line(label, best, number_format, emoji_map)
+
     def games_ok(t):
         return t["g"] >= MIN_GAMES
 
@@ -223,6 +252,12 @@ def main():
     # A post only makes sense if the base list was brought up to date at the end of the day before.
     # (The first run after the one-time scan only saves numbers, and so does the first run after a missed day.)
     can_post = base["updated"] == str(label - timedelta(days=1))
+    first_post = False
+    if (not can_post and str(label) == FIRST_POST_DAY and base["updated"] == FIRST_POST_DAY
+            and not base.get("first_post_used")):
+        can_post = True
+        first_post = True
+        print("Using the one-time allowance to post the first day.")
     print("Base list last updated for:", base["updated"] or "never", "| will post:", "yes" if can_post else "no, saving numbers only")
 
     found = read_numbers(to_read, deadline)
@@ -243,6 +278,8 @@ def main():
         for uuid, info in found.items():
             base["players"][uuid] = info["nums"]
         base["updated"] = str(label)
+        if first_post:
+            base["first_post_used"] = True
         save_base(base)
 
     if not can_post:
@@ -250,10 +287,9 @@ def main():
         print("Saved the numbers. No post this time. Done in %d seconds." % (time.time() - started))
         return
 
-    text = build_text(rows, label)
-    print(text)
-
-    def make_embed(_emoji_map):
+    def make_embed(emoji_map):
+        text = build_text(rows, label, emoji_map)
+        print(text)
         return discord.Embed(title=TITLE, description=text, color=0x00E5FF)
 
     if not active.post_to_discord(token, channel_id, [(TITLE, make_embed)]):
