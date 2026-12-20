@@ -4,6 +4,8 @@ import os
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import discord
 from gql import Client, gql
@@ -18,6 +20,7 @@ CONFIG_FILE = os.path.join(HERE, "config.txt")     # only used if you run this o
 PLAYERS_FILE = os.path.join(HERE, "players.txt")   # usernames waiting to be turned into UUIDs
 PLAYERS_JSON = os.path.join(HERE, "players.json")  # the player list: permanent UUID -> current username
 STATE_FILE = os.path.join(HERE, "state.json")      # the bot's notes between runs
+ACTIVE_DAYS_FILE = os.path.join(HERE, "active_days.json")   # who played each day (read by the Daily Highlights bot)
 
 # ============================================================
 #  SETTINGS (you can leave these alone)
@@ -29,6 +32,8 @@ TEAM_CRUSHER_KEY = "sky_battle_quads_team_crusher"   # lifetime Team Crushers
 WINS_KEY = "sky_battle_quads_survival_first_place"   # lifetime 1st place finishes (wins)
 FALLEN_KEY = "sky_battle_quads_fallen_warrior"       # lifetime Fallen Warriors
 ASSISTS_KEY = "sky_battle_quads_player_kills_assisted"   # lifetime kill assists
+NY = ZoneInfo("America/New_York")                        # the daily reset is at 5:00am New York time
+RESET_HOUR = 5
 
 # Lifetime kills-per-game tiers (above the number, not equal to it):
 # The little red star (below the red star, above the purple one) needs BOTH of these:
@@ -314,6 +319,36 @@ def run_batches(items, make_query, parse, deadline, size=BATCH_SIZE):
         for part in pool.map(work, batches):
             merged.update(part)
     return merged
+
+
+# ------------------------------------------------------------
+#  Who played each day (for the Daily Highlights bot)
+#  A "day" runs from 5:00am to 5:00am New York time and is named after the date it STARTED.
+# ------------------------------------------------------------
+def day_label(moment):
+    """The date a day started on, for any moment in time (a datetime with a time zone)."""
+    return (moment.astimezone(NY) - timedelta(hours=RESET_HOUR)).date()
+
+
+def load_active_days():
+    """active_days.json: {"days": {"2026-12-20": {"played": [uuid, ...], "flagged": [uuid, ...]}}}"""
+    data = {}
+    if os.path.exists(ACTIVE_DAYS_FILE):
+        try:
+            with open(ACTIVE_DAYS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            data = {}
+    if not isinstance(data.get("days"), dict):
+        data["days"] = {}
+    return data
+
+
+def save_active_days(data):
+    keep = sorted(data["days"])[-3:]                       # only the newest three days are kept
+    data["days"] = {label: data["days"][label] for label in keep}
+    with open(ACTIVE_DAYS_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, separators=(",", ":"))
 
 
 # ------------------------------------------------------------
@@ -773,6 +808,20 @@ def run_update():
     top_gain = max(gains.values()) if gains else 0
     fire = {n for n, gain in gains.items() if gain == top_gain}     # a tie gives everyone tied a fire
 
+    # 5b. Remember who played today (the Daily Highlights bot reads this list).
+    # "Played" = daily kills above 0 and stats visible. "Flagged" = visible now but not readable last time
+    # (back from hidden stats): the Highlights bot doesn't count them today, it only saves fresh numbers for them.
+    today_label = str(day_label(datetime.now(NY)))
+    active_days = load_active_days()
+    today_entry = active_days["days"].setdefault(today_label, {"played": [], "flagged": []})
+    played = set(today_entry.get("played", []))
+    flagged = set(today_entry.get("flagged", []))
+    played.update(n for n in fresh if fresh[n] > 0 and n in stats_on)
+    flagged.update(n for n in fresh if n in stats_on and n not in last_read)
+    today_entry["played"] = sorted(played)
+    today_entry["flagged"] = sorted(flagged)
+    print("Played today so far: %d | flagged (back from hidden stats): %d" % (len(played), len(flagged)))
+
     # 6. Stars: look up lifetime kills per game for active players we don't know yet
     ratios = state["ratios"]
     now = time.time()
@@ -866,6 +915,7 @@ def run_update():
         "ratios": {n: r for n, r in ratios.items() if n in names or n in party_ids},
         "updated": int(time.time()),
     })
+    save_active_days(active_days)
 
     # 10. Add newly found players (with stats on) to the player list
     added = [u for u in board if u in stats_on and u not in players]
