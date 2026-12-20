@@ -1,0 +1,52 @@
+name: Daily Highlights
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: highlights
+  cancel-in-progress: false
+
+jobs:
+  daily-highlights:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
+      MCC_API_KEY: ${{ secrets.MCC_API_KEY }}
+      NEWS_CHANNEL_ID: ${{ secrets.NEWS_CHANNEL_ID }}
+
+    steps:
+      - name: Get bot files
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install bot packages
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Post the daily highlights
+        run: python highlights.py
+
+      - name: Save notes for next time
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add highlights_base.json
+          if git diff --cached --quiet; then
+            echo "Nothing to save."
+          else
+            git commit -m "Update highlights base list"
+            git pull --rebase
+            git push
+          fi
