@@ -1,4 +1,4 @@
-"""Sky Battle Quads - Daily Highlights.
+"""Sky Battle - Daily Highlights.
 Runs once a day at 4:55am New York time.
  1. It takes the players who were active during the day that just ended (the active players bot saves that list).
  2. It reads their lifetime stats.
@@ -14,7 +14,7 @@ import discord
 import active
 from mcc_api.island import set_api_key
 
-TITLE = "Sky Battle Quads - Daily Highlights"
+TITLE = "Sky Battle - Daily Highlights"
 CHANNEL_SETTING = "NEWS_CHANNEL_ID"     # the GitHub secret that holds the highlights channel's ID
 BASE_FILE = os.path.join(active.HERE, "highlights_base.json")
 BLOCKS_KEY = "sky_battle_quads_blocks_placed"     # lifetime blocks placed
@@ -46,7 +46,6 @@ ICONS = {
 FOOTER_ICON = "calendar"                # the icon in front of the date line
 TITLE_ICON = "skybattle"                # the icon for the title
 USE_TITLE_ICON = True                   # the icon goes on both sides of the title
-TITLE_GAP = "\u2800"                    # an invisible character on its own line: gives a gap under the big title (Discord removes empty lines after one)
 # One-time allowance: the one-time scan was run on this day, and nobody had played yet when it ran,
 # so the very first run is allowed to post that day's stats. It can only be used once.
 FIRST_POST_DAY = "2026-12-20"
@@ -241,7 +240,7 @@ def send_new_message(token, channel_id, make_text):
             title_icon = emoji_map.get(TITLE_ICON, "") if USE_TITLE_ICON else ""
             title_line = "## " + ((title_icon + " ") if title_icon else "") + TITLE + ((" " + title_icon) if title_icon else "")
             body = make_text(emoji_map)
-            content = "%s\n%s\n%s" % (title_line, TITLE_GAP, body)
+            content = "%s\n%s" % (title_line, body)
             if len(content) <= MESSAGE_LIMIT:
                 await channel.send(content=content)
             else:
