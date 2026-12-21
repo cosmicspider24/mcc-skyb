@@ -534,7 +534,7 @@ def build_description(active, names, ratios, emoji_map, fire=(), badges=(), part
     if parties_text is None:
         parties_text = party_section(parties or {}, ratios, emoji_map)
     text = heading_line(PLAYERS_HEADING, emoji_map) + "\n" + players_text
-    text += "\n\n" + heading_line(PARTIES_HEADING, emoji_map) + "\n" + parties_text
+    text += "\n" + heading_line(PARTIES_HEADING, emoji_map) + "\n" + parties_text   # one line break only: a heading already has space above it, so a blank line made the gap too big
     if any_players:
         text += "\n\n" + EMOJI_HINT
         text += "\n"                                # no blank line between the hint and the Updated line
