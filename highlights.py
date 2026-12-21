@@ -22,19 +22,31 @@ KEYS = ("k", "g", "w", "sl", "tc", "fw", "as", "b")   # kills, games, wins, Sky 
 MIN_GAMES = 10                          # ratio stats (KPG, KDR, WLR, APG, BPG) need at least this many games that day
 BATCH_SIZE = 12                         # players per request (8 stats each)
 PAUSE_SECONDS = 3                       # wait after every request, so this stays gentle on the API
-MAX_TIED = 5                            # when more players than this are tied, the rest are shown as "and N more"
 BUDGET_MINUTES = 20                     # stop looking players up after this long
 RUN_DELAY_MINUTES = 45                  # a run that starts up to 45 minutes after 5:00am still counts the day that just ended
-EMPTY = "-"
-# Emoji shown after the brackets when the top number reaches a tier: (number needed, server emoji name).
-# The highest tier reached is shown; if its emoji is missing from the server, the next one down is used.
-LINE_EMOJIS = {
-    "Most Wins": [(5, "5wins")],
-    "Most Assists": [(10, "10assists")],
-    "Most Sky Lords": [(1, "skylord"), (2, "2_skylords"), (3, "3_skylords")],
-    "Most Fallen Warriors": [(1, "fallenwarrior"), (2, "2_fallenwarriors"), (3, "3_fallenwarriors")],
-    "Most Aces": [(1, "ace"), (2, "2_aces"), (3, "3_aces")],
+EMPTY = "N/A"
+MESSAGE_LIMIT = 2000                    # the most characters Discord allows in a plain message
+# The small server emoji shown at the start of each line (matched by name, capitals don't matter).
+# A line whose emoji is missing from the server is shown without one.
+ICONS = {
+    "Most Kills": "elim",
+    "Most Wins": "wins",
+    "Most Assists": "bonus_trophy",
+    "Most Deaths": "rip",
+    "Most Games": "star_level",
+    "Highest KPG": "cl100",
+    "Highest WLR": "cl90",
+    "Highest KDR": "cl80",
+    "Highest APG": "cl70",
+    "Highest BPG": "cl60",
+    "Most Sky Lords": "sl",
+    "Most Fallen Warriors": "fw",
+    "Most Team Crushers": "tc",
 }
+FOOTER_ICON = "calendar"                # the icon in front of the date line
+TITLE_ICON = "skybattle"                # the icon for the title
+USE_TITLE_ICON = True                   # the icon goes on both sides of the title
+TITLE_GAP = "\u2800"                    # an invisible character on its own line: gives a gap under the big title (Discord removes empty lines after one)
 # One-time allowance: the one-time scan was run on this day, and nobody had played yet when it ran,
 # so the very first run is allowed to post that day's stats. It can only be used once.
 FIRST_POST_DAY = "2026-12-20"
@@ -136,39 +148,25 @@ def pick_best(rows, value_of):
 
 
 def whole(value):
-    return "{:,}".format(int(value))
+    return str(int(value))
 
 
 def ratio(value):
     return "%.2f" % value
 
 
-def with_emoji(name, emoji_map):
-    """A name followed by the server emoji named after the player (if there is one), like the Top 10 bot does."""
-    text = discord.utils.escape_markdown(name)
-    emoji = emoji_map.get(name.lower())
-    return text + " " + emoji if emoji else text
-
-
-def show_names(names, emoji_map):
-    names = sorted(names, key=str.lower)
-    shown = [with_emoji(n, emoji_map) for n in names[:MAX_TIED]]
-    text = ", ".join(shown)
-    if len(names) > MAX_TIED:
-        text += " and %d more" % (len(names) - MAX_TIED)
-    return text
+def show_names(names):
+    """Every name that has the top number, in alphabetical order."""
+    return ", ".join(discord.utils.escape_markdown(n) for n in sorted(names, key=str.lower))
 
 
 def make_line(label, best, number_format, emoji_map):
+    icon = emoji_map.get(ICONS.get(label, ""), "")
+    start = icon + " " if icon else ""
     if not best:
-        return "%s - %s" % (label, EMPTY)
+        return "%s**%s** - %s" % (start, label, EMPTY)
     value, names = best
-    text = "%s - %s (%s)" % (label, show_names(names, emoji_map), number_format(value))
-    for needed, emoji_name in reversed(LINE_EMOJIS.get(label, [])):       # highest tier first
-        if value >= needed and emoji_map.get(emoji_name):
-            text += " " + emoji_map[emoji_name]
-            break
-    return text
+    return "%s**%s** - %s (**%s**)" % (start, label, show_names(names), number_format(value))
 
 
 def build_text(rows, label_date, emoji_map=None):
@@ -204,7 +202,7 @@ def build_text(rows, label_date, emoji_map=None):
         line("Most Wins", best(wins), whole),
         line("Most Assists", best(assists), whole),
         line("Most Deaths", best(deaths), whole),
-        line("Most Games Played", best(games), whole),
+        line("Most Games", best(games), whole),
     ]
     group2 = [
         line("Highest KPG", best(kpg), ratio),
@@ -216,15 +214,16 @@ def build_text(rows, label_date, emoji_map=None):
     group3 = [
         line("Most Sky Lords", best(lords), whole),
         line("Most Fallen Warriors", best(fallen), whole),
-        line("Most Aces", best(aces), whole),
+        line("Most Team Crushers", best(aces), whole),
     ]
     date_text = "%s %d, %d" % (label_date.strftime("%b"), label_date.day, label_date.year)
-    footer = "These are the stats for %s" % date_text
+    footer_icon = emoji_map.get(FOOTER_ICON, "")
+    footer = (footer_icon + " " if footer_icon else "") + "Stats for %s." % date_text
     return "\n".join(group1) + "\n\n" + "\n".join(group2) + "\n\n" + "\n".join(group3) + "\n\n" + footer
 
 
-def send_new_message(token, channel_id, make_embed):
-    """Posts a NEW message in the channel (the old days stay there as a record). Returns True if it was sent."""
+def send_new_message(token, channel_id, make_text):
+    """Posts a NEW plain message in the channel (the old days stay there as a record). Returns True if it was sent."""
     outcome = {"ok": False}
     bot = discord.Client(intents=discord.Intents.default())
 
@@ -239,7 +238,15 @@ def send_new_message(token, channel_id, make_embed):
                 for emoji in guild.emojis:
                     if emoji.available:
                         emoji_map[emoji.name.lower()] = str(emoji)
-            await channel.send(embed=make_embed(emoji_map))
+            title_icon = emoji_map.get(TITLE_ICON, "") if USE_TITLE_ICON else ""
+            title_line = "## " + ((title_icon + " ") if title_icon else "") + TITLE + ((" " + title_icon) if title_icon else "")
+            body = make_text(emoji_map)
+            content = "%s\n%s\n%s" % (title_line, TITLE_GAP, body)
+            if len(content) <= MESSAGE_LIMIT:
+                await channel.send(content=content)
+            else:
+                # (only if lots of ties with long emoji names make it too long for a plain message)
+                await channel.send(embed=discord.Embed(title=TITLE, description=body, color=0x00E5FF))
             print("Posted a new message:", TITLE)
             outcome["ok"] = True
         except Exception as error:
@@ -315,12 +322,12 @@ def main():
         print("Saved the numbers. No post this time. Done in %d seconds." % (time.time() - started))
         return
 
-    def make_embed(emoji_map):
+    def make_text(emoji_map):
         text = build_text(rows, label, emoji_map)
         print(text)
-        return discord.Embed(title=TITLE, description=text, color=0x00E5FF)
+        return text
 
-    if not send_new_message(token, channel_id, make_embed):
+    if not send_new_message(token, channel_id, make_text):
         raise SystemExit(1)                               # nothing was saved, so running it again is safe
     save_new_numbers()
     print("Done in %d seconds." % (time.time() - started))
