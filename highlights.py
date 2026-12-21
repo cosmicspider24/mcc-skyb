@@ -163,7 +163,7 @@ def make_line(label, best, number_format, emoji_map):
     if not best:
         return "%s - %s" % (label, EMPTY)
     value, names = best
-    text = "%s - %s (%s)" % (label, number_format(value), show_names(names, emoji_map))
+    text = "%s - %s (%s)" % (label, show_names(names, emoji_map), number_format(value))
     for needed, emoji_name in reversed(LINE_EMOJIS.get(label, [])):       # highest tier first
         if value >= needed and emoji_map.get(emoji_name):
             text += " " + emoji_map[emoji_name]
@@ -221,6 +221,34 @@ def build_text(rows, label_date, emoji_map=None):
     date_text = "%s %d, %d" % (label_date.strftime("%b"), label_date.day, label_date.year)
     footer = "These are the stats for %s" % date_text
     return "\n".join(group1) + "\n\n" + "\n".join(group2) + "\n\n" + "\n".join(group3) + "\n\n" + footer
+
+
+def send_new_message(token, channel_id, make_embed):
+    """Posts a NEW message in the channel (the old days stay there as a record). Returns True if it was sent."""
+    outcome = {"ok": False}
+    bot = discord.Client(intents=discord.Intents.default())
+
+    @bot.event
+    async def on_ready():
+        try:
+            channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
+            # Look up the server's emojis by name (an emoji named after a player matches that player)
+            emoji_map = {}
+            guild = getattr(channel, "guild", None)
+            if guild is not None:
+                for emoji in guild.emojis:
+                    if emoji.available:
+                        emoji_map[emoji.name.lower()] = str(emoji)
+            await channel.send(embed=make_embed(emoji_map))
+            print("Posted a new message:", TITLE)
+            outcome["ok"] = True
+        except Exception as error:
+            print("Could not post to Discord:", repr(error))
+        finally:
+            await bot.close()
+
+    bot.run(token)
+    return outcome["ok"]
 
 
 def main():
@@ -292,7 +320,7 @@ def main():
         print(text)
         return discord.Embed(title=TITLE, description=text, color=0x00E5FF)
 
-    if not active.post_to_discord(token, channel_id, [(TITLE, make_embed)]):
+    if not send_new_message(token, channel_id, make_embed):
         raise SystemExit(1)                               # nothing was saved, so running it again is safe
     save_new_numbers()
     print("Done in %d seconds." % (time.time() - started))
