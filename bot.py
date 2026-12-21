@@ -102,6 +102,17 @@ def fetch_top10():
     raise RuntimeError("Still rate limited after 5 tries")
 
 
+TITLE_TEXT = "Sky Battle - Top 10 Daily Kills"
+TITLE_ICON_NAME = "skybattle"        # the server emoji shown before and after the title (if it is missing, the title has no icon)
+
+
+def make_title(emoji_map):
+    icon = emoji_map.get(TITLE_ICON_NAME, "")
+    if icon:
+        return "%s %s %s" % (icon, TITLE_TEXT, icon)
+    return TITLE_TEXT
+
+
 def build_embed(rows, emoji_map):
     footer = "Updated <t:%d:R>." % int(time.time())
 
@@ -131,7 +142,7 @@ def build_embed(rows, emoji_map):
             simple_lines.append(size + "%s - %d kills" % (left, row["value"]))
 
         if USE_COLUMNS and name_lines:
-            embed = discord.Embed(title="Sky Battle Quads - Top 10 Daily Kills", color=0x00E5FF)
+            embed = discord.Embed(title=make_title(emoji_map), color=0x00E5FF)
             embed.add_field(name="\u200b", value="\n".join(name_lines), inline=True)
             embed.add_field(name="\u200b", value="\n".join(kill_lines), inline=True)
             embed.add_field(name="\u200b", value=footer, inline=False)
@@ -161,7 +172,7 @@ def build_embed(rows, emoji_map):
         description = "```ansi\n" + "\n".join(lines) + "\n```\n" + footer
 
     return discord.Embed(
-        title="Sky Battle Quads - Top 10 Daily Kills",
+        title=make_title(emoji_map),
         description=description,
         color=0x00E5FF,
     )
@@ -236,7 +247,7 @@ class StatsBot(discord.Client):
             async for previous in channel.history(limit=100):
                 if (
                     previous.author.id == self.user.id
-                    and any(e.title == "Sky Battle Quads - Top 10 Daily Kills"
+                    and any(e.title and "Top 10 Daily Kills" in e.title   # matches the old and the new title
                             for e in previous.embeds)
                 ):
                     await previous.edit(embeds=[embed])
