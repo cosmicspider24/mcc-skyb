@@ -142,7 +142,7 @@ def build_embed(rows, emoji_map):
             simple_lines.append(size + "%s - %d kills" % (left, row["value"]))
 
         if USE_COLUMNS and name_lines:
-            embed = discord.Embed(title=make_title(emoji_map), color=0x00E5FF)
+            embed = discord.Embed(title=make_title(emoji_map), color=0xFF8C00)
             embed.add_field(name="\u200b", value="\n".join(name_lines), inline=True)
             embed.add_field(name="\u200b", value="\n".join(kill_lines), inline=True)
             embed.add_field(name="\u200b", value=footer, inline=False)
@@ -174,7 +174,7 @@ def build_embed(rows, emoji_map):
     return discord.Embed(
         title=make_title(emoji_map),
         description=description,
-        color=0x00E5FF,
+        color=0xFF8C00,
     )
 
 

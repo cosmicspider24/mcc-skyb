@@ -929,7 +929,7 @@ def run_update():
             parties_text = old_parties_text(old_text)      # the party lookup failed: keep the parties list from the old message
         return discord.Embed(
             description=build_description(active, names, ratios, emoji_map, fire, badges, parties_text, parties),
-            color=0x00E5FF,
+            color=0xFF8C00,
         )
 
     if not post_to_discord(token, channel_id, make_embed):
