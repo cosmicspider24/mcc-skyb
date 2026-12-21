@@ -64,9 +64,12 @@ FALLEN_TIERS = [(1, "fallenwarrior"), (2, "2_fallenwarriors"), (3, "3_fallenwarr
 WINS_TIERS = [(3, "3wins"), (5, "5wins")]                              # 1st place finishes gained
 ASSISTS_TIERS = [(10, "10assists")]
 
-TITLE = "Sky Battle Quads - Active Players"
-PARTY_TITLE = "Sky Battle Quads - Active Public Parties"
-OLD_TITLES = {PARTY_TITLE: ["Sky Battle Quads - Active Parties"]}   # earlier names of a post: edit it instead of posting a new one
+# One message holds both lists. It has no title of its own: it starts with two headings.
+HEADING_MARK = "### "                                   # the heading style (### = bold and a little bigger; use "" for plain text, or "**" style by changing heading_line)
+PLAYERS_HEADING = "Sky Battle - Active Players"
+PARTIES_HEADING = "Sky Battle - Active Public Parties"
+TITLE_ICON_NAME = "skybattle"                           # the server emoji shown before and after each heading (if it is missing, the headings have no icon)
+LEGACY_TITLE = "Sky Battle Quads - Active Players"      # the old message (it had this as its title): it is edited into the new one
 
 BATCH_SIZE = 50             # players per request
 LIFETIME_BATCH_SIZE = 15    # players per request for lifetime stats (7 stats each, so smaller groups)
@@ -83,8 +86,9 @@ STAR_EMOJI_NAME = "2kpg_or_20skylord_or_200aces"                 # name of the s
 LITTLE_RED_EMOJI_NAME = "5kdr_100skylord"   # name of the server emoji for the little red star (if it is missing, the purple star is used)
 PURPLE_STAR_EMOJI_NAME = "2pt75kpg_or_75skylord_or_500aces"   # name of the server emoji for the purple star (if it is missing, the normal star is used)
 RED_STAR_EMOJI_NAME = "3pt25kpg_150skylord_750aces"         # name of the server emoji for the red star (if it is missing, the purple star is used)
-EMOJI_HINT = "You can click/tap on the emojis to see what they mean."   # shown above the Updated line when players are listed
-TEXT_BUDGET = 3800          # keeps the message under Discord's size limit
+EMOJI_HINT = "Click/tap on the emojis to see what they mean."   # shown above the Updated line when players are listed
+TEXT_BUDGET = 2700          # most characters for the players list (the whole message has to stay under Discord's 4096 limit)
+PARTY_BUDGET = 1000         # most characters for the parties list
 GLUE = "\u00a0"             # a space that never breaks across lines: keeps a name and its emojis together
 SEPARATOR = GLUE + "| "     # goes between names (a space on both sides so two pipes never touch: Discord turns || into a spoiler; the pipe stays on the line of the name before it)
 # ============================================================
@@ -480,7 +484,23 @@ def extras_for(uuid, emoji_map, badges):
     return text
 
 
-def build_description(active, names, ratios, emoji_map, fire=(), badges=()):
+def heading_line(text, emoji_map=None):
+    icon = (emoji_map or {}).get(TITLE_ICON_NAME, "")
+    if icon:
+        return "%s%s %s %s" % (HEADING_MARK, icon, text, icon)
+    return HEADING_MARK + text
+
+
+def is_our_message(embed):
+    """True for the message this bot keeps editing: the new one (starts with the Players heading) or the old one (had the old title)."""
+    if embed.title == LEGACY_TITLE:
+        return True
+    first_line = (embed.description or "").split("\n", 1)[0]
+    return first_line.startswith(HEADING_MARK) and PLAYERS_HEADING in first_line
+
+
+def players_section(active, names, ratios, emoji_map, fire=(), badges=()):
+    """The list of active players. Returns (text, True if anybody is listed)."""
     pieces = []
     used = 0
     for uuid in active:
@@ -503,13 +523,44 @@ def build_description(active, names, ratios, emoji_map, fire=(), badges=()):
         body = SEPARATOR.join(pieces)
         if len(active) > len(pieces):
             body += "\n...and %d more" % (len(active) - len(pieces))
-        body += "\n\n" + EMOJI_HINT
-        gap = "\n"                                  # no blank line between the hint and the Updated line
-    else:
-        body = "Nobody notable is active."
-        gap = "\n\n"
+        return body, True
+    return "Nobody notable is active.", False
 
-    return body + gap + "Updated <t:%d:R>." % int(time.time())
+
+def build_description(active, names, ratios, emoji_map, fire=(), badges=(), parties_text=None, parties=None):
+    """The whole message: Players heading + list, Parties heading + list, the hint, and the Updated line.
+    parties_text, if given, is used as the parties list as it is (kept from the old message when the party lookup failed)."""
+    players_text, any_players = players_section(active, names, ratios, emoji_map, fire, badges)
+    if parties_text is None:
+        parties_text = party_section(parties or {}, ratios, emoji_map)
+    text = heading_line(PLAYERS_HEADING, emoji_map) + "\n" + players_text
+    text += "\n\n" + heading_line(PARTIES_HEADING, emoji_map) + "\n" + parties_text
+    if any_players:
+        text += "\n\n" + EMOJI_HINT
+        text += "\n"                                # no blank line between the hint and the Updated line
+    else:
+        text += "\n\n"
+    return text + "Updated <t:%d:R>." % int(time.time())
+
+
+def old_parties_text(old_description):
+    """Takes the parties list out of an earlier message (used when the party lookup failed, so the old list stays). None if it can't be found."""
+    if not old_description:
+        return None
+    rest = None
+    lines = old_description.split("\n")
+    for number, line in enumerate(lines):
+        if line.startswith(HEADING_MARK) and PARTIES_HEADING in line:
+            rest = "\n".join(lines[number + 1:])
+            break
+    if rest is None:
+        return None
+    for stop in ("\n\n" + EMOJI_HINT, "\n\nUpdated <t:", "\nUpdated <t:"):
+        cut = rest.find(stop)
+        if cut >= 0:
+            rest = rest[:cut]
+    rest = CHECKING_RE.sub("", rest).strip("\n")
+    return rest or None
 
 
 def find_parties(active, deadline):
@@ -532,7 +583,7 @@ def find_parties(active, deadline):
     return parties, len(results), visible
 
 
-def build_party_description(parties, ratios, emoji_map):
+def party_section(parties, ratios, emoji_map):
     ordered = sorted(
         parties.values(),
         key=lambda p: (-len(p["members"]), (p["leader"][1] if p["leader"] else "").lower()),
@@ -550,7 +601,7 @@ def build_party_description(parties, ratios, emoji_map):
             shown.append("**" + text + "**" + GLUE + star if star else text)   # starred players are bold, like in the Active Players list (stars only, no other emojis)
         line = "- " + SEPARATOR.join(shown)
         cost = len(line) + 1
-        if used + cost > TEXT_BUDGET:
+        if used + cost > PARTY_BUDGET:
             break
         lines.append(line)
         used += cost
@@ -561,12 +612,12 @@ def build_party_description(parties, ratios, emoji_map):
             body += "\n...and %d more" % (len(ordered) - len(lines))
     else:
         body = "No public parties available."
-    return body + "\n\nUpdated <t:%d:R>." % int(time.time())
+    return body
 
 
-def post_to_discord(token, channel_id, posts):
-    """Connect, then post or edit each message. posts = [(title, function that builds the embed)].
-    The first message is the important one; the result only says whether it worked."""
+def post_to_discord(token, channel_id, make_embed):
+    """Connect, then edit our message (or post it if there isn't one yet).
+    make_embed(emoji_map, old_text) builds the message; old_text is the text of the earlier message (or None)."""
     outcome = {"ok": False}
     bot = discord.Client(intents=discord.Intents.default())
 
@@ -583,37 +634,29 @@ def post_to_discord(token, channel_id, posts):
                     if emoji.available:
                         emoji_map[emoji.name.lower()] = str(emoji)
 
-            # Find our earlier posts so we edit them instead of posting new ones
-            wanted = {title for title, _make in posts}
-            for title in list(wanted):
-                wanted.update(OLD_TITLES.get(title, []))
-            existing = {}
+            # Find our earlier post so we edit it instead of posting a new one
+            target = None
             if hasattr(channel, "history"):
                 async for message in channel.history(limit=100):
                     if message.author.id != bot.user.id:
                         continue
-                    for e in message.embeds:
-                        if e.title in wanted and e.title not in existing:
-                            existing[e.title] = message
+                    if any(is_our_message(e) for e in message.embeds):
+                        target = message
+                        break
 
-            for number, (title, make_embed) in enumerate(posts):
-                try:
-                    embed = make_embed(emoji_map)
-                    target = existing.get(title)
-                    for old_title in OLD_TITLES.get(title, []):
-                        target = target or existing.get(old_title)
-                    if target:
-                        await target.edit(embeds=[embed])
-                        print("Edited the existing message:", title)
-                    else:
-                        await channel.send(embed=embed)
-                        print("Posted a new message:", title)
-                    if number == 0:
-                        outcome["ok"] = True
-                except Exception as error:
-                    print("Could not post '%s': %r" % (title, error))
-                    if number == 0:
-                        raise
+            old_text = None
+            if target is not None:
+                for e in target.embeds:
+                    if is_our_message(e):
+                        old_text = e.description
+            embed = make_embed(emoji_map, old_text)
+            if target:
+                await target.edit(embeds=[embed])
+                print("Edited the existing message")
+            else:
+                await channel.send(embed=embed)
+                print("Posted a new message")
+            outcome["ok"] = True
         except Exception as error:
             print("Could not post to Discord:", repr(error))
         finally:
@@ -640,15 +683,13 @@ def mark_checking(token, channel_id):
     async def on_ready():
         try:
             channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
-            wanted = {TITLE, PARTY_TITLE}
-            wanted.update(OLD_TITLES.get(PARTY_TITLE, []))
-            done = set()
+            done = False
             async for message in channel.history(limit=100):
-                if message.author.id != bot.user.id:
+                if message.author.id != bot.user.id or done:
                     continue
                 for e in message.embeds:
-                    if e.title in wanted and e.title not in done and e.description:
-                        done.add(e.title)
+                    if is_our_message(e) and e.description:
+                        done = True
                         clean = CHECKING_RE.sub("", e.description)       # (also clears a line left behind by a crashed run)
                         new_text = clean + "\n" + CHECKING_LINE
                         if new_text != e.description:
@@ -881,25 +922,17 @@ def run_update():
     except Exception as error:
         print("Could not look up parties (carrying on without them):", str(error)[:150])
 
-    # 8. Post the messages
-    def make_embed(emoji_map):
+    # 8. Post the message (both lists are in one message)
+    def make_embed(emoji_map, old_text):
+        parties_text = None
+        if not parties_ok:
+            parties_text = old_parties_text(old_text)      # the party lookup failed: keep the parties list from the old message
         return discord.Embed(
-            title=TITLE,
-            description=build_description(active, names, ratios, emoji_map, fire, badges),
+            description=build_description(active, names, ratios, emoji_map, fire, badges, parties_text, parties),
             color=0x00E5FF,
         )
 
-    def make_party_embed(emoji_map):
-        return discord.Embed(
-            title=PARTY_TITLE,
-            description=build_party_description(parties, ratios, emoji_map),
-            color=0x00E5FF,
-        )
-
-    posts = [(TITLE, make_embed)]
-    if parties_ok:
-        posts.append((PARTY_TITLE, make_party_embed))
-    if not post_to_discord(token, channel_id, posts):
+    if not post_to_discord(token, channel_id, make_embed):
         raise SystemExit(1)
 
     # 9. Only after a successful post, save the notes for next time
