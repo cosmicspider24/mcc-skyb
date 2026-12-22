@@ -31,8 +31,8 @@ MESSAGE_LIMIT = 2000                    # the most characters Discord allows in 
 ICONS = {
     "Most Kills": "elim",
     "Most Wins": "wins",
-    "Most Assists": "bonus_trophy",
-    "Most Deaths": "rip",
+    "Most Assists": "assist",
+    "Most Deaths": "death",
     "Most Games": "star_level",
     "Highest KPG": "cl100",
     "Highest WLR": "cl90",
