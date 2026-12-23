@@ -3,7 +3,8 @@ Runs once a day at 4:55am New York time.
  1. It takes the players who were active during the day that just ended (the active players bot saves that list).
  2. It reads their lifetime stats.
  3. It subtracts the numbers saved last time (the base list) to get that day's stats, and posts the best of each.
- 4. It saves the new numbers into the base list, ready for tomorrow."""
+ 4. It saves the new numbers into the base list, ready for tomorrow.
+ 5. If somebody has been #1 in a stat for several days in a row, a second short message says so."""
 import json
 import os
 import time
@@ -49,6 +50,29 @@ USE_TITLE_ICON = True                   # the icon goes on both sides of the tit
 # One-time allowance: the one-time scan was run on this day, and nobody had played yet when it ran,
 # so the very first run is allowed to post that day's stats. It can only be used once.
 FIRST_POST_DAY = "2026-12-20"
+
+# ---- Streaks: being #1 in the same stat day after day ----
+STREAK_MIN = 3                          # a streak is mentioned once it is this many days long
+STREAK_ICON = "streak"                  # the server emoji at the start of each streak sentence
+ACRONYMS = ("KPG", "WLR", "KDR", "APG", "BPG")   # kept in capitals inside the streak sentences
+# The winners of the first two days, copied from the posts (the starting history for the streaks).
+# It is only used once, the first time the streaks are worked out. Names are matched to players by username.
+SEED_DAYS = [
+    ("2026-12-21", {
+        "Most Kills": ["Oliver_Piper"], "Most Wins": ["Oliver_Piper"], "Most Assists": ["Oliver_Piper"],
+        "Most Deaths": ["Oliver_Piper"], "Most Games": ["Oliver_Piper"],
+        "Highest KPG": ["SoulXSpider"], "Highest WLR": ["GoatedPig2013"], "Highest KDR": ["GoatedPig2013"],
+        "Highest APG": ["TurtleOnMC"], "Highest BPG": ["Meowicly"],
+        "Most Sky Lords": ["Oliver_Piper"], "Most Fallen Warriors": ["Oliver_Piper"], "Most Team Crushers": ["Oliver_Piper"],
+    }),
+    ("2026-12-22", {
+        "Most Kills": ["Oliver_Piper"], "Most Wins": ["Oliver_Piper"], "Most Assists": ["Dohntay"],
+        "Most Deaths": ["Oliver_Piper"], "Most Games": ["Oliver_Piper"],
+        "Highest KPG": ["Oliver_Piper"], "Highest WLR": ["Bafes"], "Highest KDR": ["JudicatorJuan"],
+        "Highest APG": ["Croticm"], "Highest BPG": ["Meowicly"],
+        "Most Sky Lords": ["Oliver_Piper"], "Most Fallen Warriors": ["Oliver_Piper"], "Most Team Crushers": ["Oliver_Piper"],
+    }),
+]
 
 
 def stats_query(batch):
@@ -168,10 +192,13 @@ def make_line(label, best, number_format, emoji_map):
     return "%s**%s** - %s (**%s**)" % (start, label, show_names(names), number_format(value))
 
 
-def build_text(rows, label_date, emoji_map=None):
+def build_text(rows, label_date, emoji_map=None, record=None):
+    """record, if given, is filled with {stat label: (best value, [names]) or None}: who was #1 in each stat."""
     emoji_map = emoji_map or {}
 
     def line(label, best, number_format):
+        if record is not None:
+            record[label] = best
         return make_line(label, best, number_format, emoji_map)
 
     def games_ok(t):
@@ -221,7 +248,102 @@ def build_text(rows, label_date, emoji_map=None):
     return "\n".join(group1) + "\n\n" + "\n".join(group2) + "\n\n" + "\n".join(group3) + "\n\n" + footer
 
 
-def send_new_message(token, channel_id, make_text):
+def update_streaks(old, label, winners):
+    """old = the saved record {"day": "2026-12-22", "stats": {stat label: {uuid: days in a row}}} (or None).
+    winners = {stat label: [uuids that were #1 that day]}. Returns the new record for day `label`.
+    Somebody keeps their streak only if they were #1 in the same stat the day before. If the saved record is
+    not from the day before (a missed day), nobody has a streak to continue."""
+    previous = {}
+    if old and old.get("day") == str(label - timedelta(days=1)) and isinstance(old.get("stats"), dict):
+        previous = old["stats"]
+    stats = {}
+    for stat, uuids in winners.items():
+        before = previous.get(stat, {})
+        stats[stat] = {uuid: before.get(uuid, 0) + 1 for uuid in uuids}
+    return {"day": str(label), "stats": stats}
+
+
+def seed_streaks(players):
+    """Works out the streaks from SEED_DAYS. players = {uuid: username}. Returns the record, and the names it could not match."""
+    by_name = {name.lower(): uuid for uuid, name in players.items() if name}
+    record = None
+    missing = []
+    for day_text, wins in SEED_DAYS:
+        winners = {}
+        for stat, names in wins.items():
+            winners[stat] = []
+            for name in names:
+                uuid = by_name.get(name.lower())
+                if uuid:
+                    winners[stat].append(uuid)
+                elif name not in missing:
+                    missing.append(name)
+        record = update_streaks(record, datetime.strptime(day_text, "%Y-%m-%d").date(), winners)
+    return record, missing
+
+
+def stat_words(label):
+    """'Most Kills' -> 'most kills', 'Highest BPG' -> 'highest BPG' (to fit inside a sentence)."""
+    text = label.lower()
+    for acronym in ACRONYMS:
+        text = text.replace(acronym.lower(), acronym)
+    return text
+
+
+def join_and(items):
+    if len(items) <= 1:
+        return "".join(items)
+    if len(items) == 2:
+        return "%s and %s" % (items[0], items[1])
+    return ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def a_or_an(days):
+    text = str(days)
+    return "an" if text.startswith("8") or days in (11, 18) else "a"
+
+
+def streak_lines(record, display_names, emoji_map, minimum=STREAK_MIN):
+    """One sentence per player who is on a streak of at least `minimum` days. display_names = {uuid: name}."""
+    labels = [label for label in ICONS]                       # the order the stats appear in the post
+    per_player = {}
+    for stat, holders in record.get("stats", {}).items():
+        for uuid, days in holders.items():
+            if days >= minimum and uuid in display_names:
+                per_player.setdefault(uuid, {}).setdefault(days, []).append(stat)
+    icon = emoji_map.get(STREAK_ICON, "")
+    start = icon + " " if icon else ""
+    lines = []
+    for uuid, by_days in per_player.items():
+        segments = []
+        for days in sorted(by_days, reverse=True):
+            stats = sorted(by_days[days], key=lambda s: labels.index(s) if s in labels else 99)
+            segments.append("%s %d-day streak for %s" % (a_or_an(days), days, join_and([stat_words(s) for s in stats])))
+        if len(segments) > 1:
+            text = ", ".join(segments[:-1]) + ", and " + segments[-1]
+        else:
+            text = segments[0]
+        lines.append((len(text) + len(display_names[uuid]), display_names[uuid].lower(),
+                      "%s%s is on %s!" % (start, discord.utils.escape_markdown(display_names[uuid]), text)))
+    lines.sort()                                              # the shorter sentences first (same length: alphabetical)
+    return [line for _length, _name, line in lines]
+
+
+def split_lines(lines, limit=MESSAGE_LIMIT):
+    """Groups lines into messages that fit under Discord's size limit."""
+    chunks, current = [], ""
+    for line in lines:
+        if current and len(current) + 1 + len(line) > limit:
+            chunks.append(current)
+            current = line
+        else:
+            current = current + "\n" + line if current else line
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def send_new_message(token, channel_id, make_text, with_title=True):
     """Posts a NEW plain message in the channel (the old days stay there as a record). Returns True if it was sent."""
     outcome = {"ok": False}
     bot = discord.Client(intents=discord.Intents.default())
@@ -237,9 +359,19 @@ def send_new_message(token, channel_id, make_text):
                 for emoji in guild.emojis:
                     if emoji.available:
                         emoji_map[emoji.name.lower()] = str(emoji)
+            body = make_text(emoji_map)
+            if not with_title:
+                # a plain message without a title (the streak message); nothing to say means nothing is posted
+                if not body:
+                    print("Nothing to post.")
+                else:
+                    for chunk in split_lines(body.split("\n")):
+                        await channel.send(content=chunk)
+                    print("Posted a new message (streaks)")
+                outcome["ok"] = True
+                return
             title_icon = emoji_map.get(TITLE_ICON, "") if USE_TITLE_ICON else ""
             title_line = "## " + ((title_icon + " ") if title_icon else "") + TITLE + ((" " + title_icon) if title_icon else "")
-            body = make_text(emoji_map)
             content = "%s\n%s" % (title_line, body)
             if len(content) <= MESSAGE_LIMIT:
                 await channel.send(content=content)
@@ -300,20 +432,25 @@ def main():
     names = active.load_players()
     played_set = set(played)
     rows = []
+    uuid_of = {}                                           # shown name -> uuid (to follow the winners from day to day)
     for uuid, info in found.items():
         before = base["players"].get(uuid)
         if can_post and before and uuid in played_set and uuid not in flagged:
             totals = day_totals(before, info["nums"])
             if totals and totals["g"] > 0:
-                rows.append((info.get("name") or names.get(uuid) or uuid, totals))
+                shown = info.get("name") or names.get(uuid) or uuid
+                rows.append((shown, totals))
+                uuid_of[shown] = uuid
     print("Players counted: %d" % len(rows))
 
-    def save_new_numbers():
+    def save_new_numbers(streaks=None):
         for uuid, info in found.items():
             base["players"][uuid] = info["nums"]
         base["updated"] = str(label)
         if first_post:
             base["first_post_used"] = True
+        if streaks is not None:
+            base["streaks"] = streaks
         save_base(base)
 
     if not can_post:
@@ -321,15 +458,37 @@ def main():
         print("Saved the numbers. No post this time. Done in %d seconds." % (time.time() - started))
         return
 
+    # The streaks start from the winners of the first two days (SEED_DAYS) the first time
+    old_streaks = base.get("streaks")
+    if old_streaks is None:
+        old_streaks, missing = seed_streaks(names)
+        print("Starting streak history made from the first days.")
+        if missing:
+            print("Could not match these names to players (their streak starts fresh):", ", ".join(missing))
+
+    record = {}
+
     def make_text(emoji_map):
-        text = build_text(rows, label, emoji_map)
+        text = build_text(rows, label, emoji_map, record)
         print(text)
         return text
 
     if not send_new_message(token, channel_id, make_text):
         raise SystemExit(1)                               # nothing was saved, so running it again is safe
-    save_new_numbers()
+
+    winners = {stat: [uuid_of[n] for n in best[1] if n in uuid_of] if best else [] for stat, best in record.items()}
+    streaks = update_streaks(old_streaks, label, winners)
+    save_new_numbers(streaks)                             # saved before the streak message, so a problem there never causes a second post
     print("Done in %d seconds." % (time.time() - started))
+
+    # The streak message (only if somebody is on a streak). A problem here doesn't matter for the main post.
+    display_names = {uuid: shown for shown, uuid in uuid_of.items()}
+    try:
+        def make_streak_text(emoji_map):
+            return "\n".join(streak_lines(streaks, display_names, emoji_map))
+        send_new_message(token, channel_id, make_streak_text, with_title=False)
+    except Exception as error:
+        print("Could not post the streak message:", repr(error))
 
 
 if __name__ == "__main__":
