@@ -4,7 +4,7 @@ Runs once a day at 4:55am New York time.
  2. It reads their lifetime stats.
  3. It subtracts the numbers saved last time (the base list) to get that day's stats, and posts the best of each.
  4. It saves the new numbers into the base list, ready for tomorrow.
- 5. If somebody has been #1 in a stat for several days in a row, a second short message says so."""
+ 5. If somebody has been #1 in a stat for several days in a row, sentences about it go under the date line."""
 import json
 import os
 import time
@@ -329,21 +329,7 @@ def streak_lines(record, display_names, emoji_map, minimum=STREAK_MIN):
     return [line for _length, _name, line in lines]
 
 
-def split_lines(lines, limit=MESSAGE_LIMIT):
-    """Groups lines into messages that fit under Discord's size limit."""
-    chunks, current = [], ""
-    for line in lines:
-        if current and len(current) + 1 + len(line) > limit:
-            chunks.append(current)
-            current = line
-        else:
-            current = current + "\n" + line if current else line
-    if current:
-        chunks.append(current)
-    return chunks
-
-
-def send_new_message(token, channel_id, make_text, with_title=True):
+def send_new_message(token, channel_id, make_text):
     """Posts a NEW plain message in the channel (the old days stay there as a record). Returns True if it was sent."""
     outcome = {"ok": False}
     bot = discord.Client(intents=discord.Intents.default())
@@ -360,16 +346,6 @@ def send_new_message(token, channel_id, make_text, with_title=True):
                     if emoji.available:
                         emoji_map[emoji.name.lower()] = str(emoji)
             body = make_text(emoji_map)
-            if not with_title:
-                # a plain message without a title (the streak message); nothing to say means nothing is posted
-                if not body:
-                    print("Nothing to post.")
-                else:
-                    for chunk in split_lines(body.split("\n")):
-                        await channel.send(content=chunk)
-                    print("Posted a new message (streaks)")
-                outcome["ok"] = True
-                return
             title_icon = emoji_map.get(TITLE_ICON, "") if USE_TITLE_ICON else ""
             title_line = "## " + ((title_icon + " ") if title_icon else "") + TITLE + ((" " + title_icon) if title_icon else "")
             content = "%s\n%s" % (title_line, body)
@@ -467,28 +443,25 @@ def main():
             print("Could not match these names to players (their streak starts fresh):", ", ".join(missing))
 
     record = {}
+    display_names = {uuid: shown for shown, uuid in uuid_of.items()}
+    result = {}
 
     def make_text(emoji_map):
         text = build_text(rows, label, emoji_map, record)
+        # who was #1 today -> the new streak counts -> the streak sentences (under the date line)
+        winners = {stat: [uuid_of[n] for n in best[1] if n in uuid_of] if best else [] for stat, best in record.items()}
+        result["streaks"] = update_streaks(old_streaks, label, winners)
+        lines = streak_lines(result["streaks"], display_names, emoji_map)
+        if lines:
+            text += "\n\n" + "\n".join(lines)
         print(text)
         return text
 
     if not send_new_message(token, channel_id, make_text):
         raise SystemExit(1)                               # nothing was saved, so running it again is safe
 
-    winners = {stat: [uuid_of[n] for n in best[1] if n in uuid_of] if best else [] for stat, best in record.items()}
-    streaks = update_streaks(old_streaks, label, winners)
-    save_new_numbers(streaks)                             # saved before the streak message, so a problem there never causes a second post
+    save_new_numbers(result.get("streaks"))
     print("Done in %d seconds." % (time.time() - started))
-
-    # The streak message (only if somebody is on a streak). A problem here doesn't matter for the main post.
-    display_names = {uuid: shown for shown, uuid in uuid_of.items()}
-    try:
-        def make_streak_text(emoji_map):
-            return "\n".join(streak_lines(streaks, display_names, emoji_map))
-        send_new_message(token, channel_id, make_streak_text, with_title=False)
-    except Exception as error:
-        print("Could not post the streak message:", repr(error))
 
 
 if __name__ == "__main__":
