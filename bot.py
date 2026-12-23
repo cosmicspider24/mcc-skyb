@@ -41,16 +41,9 @@ except ValueError:
 # ============================================================
 #  SETTINGS (you can leave these alone)
 # ============================================================
-STAT_KEY = "sky_battle_quads_players_killed"
+STAT_KEY = "sky_battle_quads_players_killed"          # kills
+WINS_KEY = "sky_battle_quads_survival_first_place"    # 1st place finishes (wins)
 UPDATE_MINUTES = 10
-
-# True  = show each player's server emoji after their name (plain text list, no colors)
-# False = colored table (gold top 3), no emojis
-USE_PLAYER_EMOJIS = True
-
-# True  = names on the left, kills lined up in a column on the right
-# False = one simple line per player ("1. Name - 243 kills")
-USE_COLUMNS = False
 
 # Text size: "" = normal, "###" = bigger, "##" = even bigger, "#" = huge.
 # (Bigger text is always bold, because that's how Discord makes headings.)
@@ -60,19 +53,10 @@ TEXT_SIZE = ""
 # If names look too far right, try "\u2009" (thinner). Too far left, try "\u2007" (wider).
 RANK_PAD = "\u2002"
 
-# Colors (only used when USE_PLAYER_EMOJIS is False). Discord only has these text colors:
-#   30 = dark gray   31 = red     32 = green   33 = gold/yellow
-#   34 = blue        35 = pink    36 = cyan    37 = white
-# Put "0;" in front for normal text or "1;" for bold, e.g. "1;33" is bold gold.
-# Discord has no true silver, so white is the closest.
-COLOR_1ST = "1;33"    # gold
-COLOR_2ND = "1;33"    # gold
-COLOR_3RD = "1;33"    # gold
-COLOR_REST = "0;37"   # 4th to 10th (white)
-
 MESSAGE_FILE = os.path.join(HERE, "message_id.txt")
 
-QUERY = gql("""
+def make_query(key):
+    return gql("""
 query {
   statistic(key: "%s") {
     leaderboard(amount: 10, rotation: DAILY) {
@@ -84,14 +68,15 @@ query {
     }
   }
 }
-""" % STAT_KEY)
+""" % key)
 
 
-def fetch_top10():
-    """Ask the API for the top 10. Waits and retries if it says 'slow down'."""
+def fetch_top10(key=STAT_KEY):
+    """Ask the API for the top 10 of a stat. Waits and retries if it says 'slow down'."""
+    query = make_query(key)
     for attempt in range(5):
         try:
-            data = client.execute(QUERY)
+            data = client.execute(query)
             return data["statistic"]["leaderboard"] or []
         except Exception as error:
             if "429" in str(error):
@@ -102,80 +87,75 @@ def fetch_top10():
     raise RuntimeError("Still rate limited after 5 tries")
 
 
-TITLE_TEXT = "Sky Battle - Top 10 Daily Kills"
-TITLE_ICON_NAME = "skybattle"        # the server emoji shown before and after the title (if it is missing, the title has no icon)
+# One message holds both lists. It has no title of its own: it starts with two headings.
+HEADING_MARK = "### "                                   # the heading style (bold and a little bigger)
+KILLS_HEADING = "Sky Battle - Top 10 Daily Kills"
+WINS_HEADING = "Sky Battle - Top 10 Daily Wins"
+TITLE_ICON_NAME = "skybattle"                           # the server emoji shown before and after each heading (if it is missing, no icon)
+COLOR = 0xFF8C00
 
 
-def make_title(emoji_map):
-    icon = emoji_map.get(TITLE_ICON_NAME, "")
+def heading_line(text, emoji_map=None):
+    icon = (emoji_map or {}).get(TITLE_ICON_NAME, "")
     if icon:
-        return "%s %s %s" % (icon, TITLE_TEXT, icon)
-    return TITLE_TEXT
+        return "%s%s %s %s" % (HEADING_MARK, icon, text, icon)
+    return HEADING_MARK + text
 
 
-def build_embed(rows, emoji_map):
-    footer = "Updated <t:%d:R>." % int(time.time())
-
-    if USE_PLAYER_EMOJIS:
-        name_lines = []
-        kill_lines = []
-        simple_lines = []
-        size = (TEXT_SIZE + " ") if TEXT_SIZE else ""
-        for row in rows:
-            player = row.get("player")
-            name = player["username"] if player else "(hidden player)"
-            emoji = emoji_map.get(name.lower(), "") if player else ""
-            shown = discord.utils.escape_markdown(name)
+def is_our_message(embed):
+    """True for the message this bot keeps editing: the new one (starts with the kills heading) or the old one (had the kills title)."""
+    if embed.title and "Top 10 Daily Kills" in embed.title:
+        return True
+    first_line = (embed.description or "").split("\n", 1)[0]
+    return first_line.startswith(HEADING_MARK) and "Top 10 Daily Kills" in first_line
 
 
-            # The zero-width character in front stops Discord from trimming the pad on line 1
-            pad = ("\u200b" + RANK_PAD) if row["rank"] < 10 else ""
-            left = "%s**%d.** %s" % (pad, row["rank"], shown)
-            if emoji:
-                left += " " + emoji
-            name_lines.append(size + left)
-            if row["rank"] <= 3:
-                kill_text = "**\\- %d**" % row["value"]
-            else:
-                kill_text = "\u200b\\- %d" % row["value"]   # hidden char stops Discord making a bullet
-            kill_lines.append(size + kill_text)
-            simple_lines.append(size + "%s - %d kills" % (left, row["value"]))
+def section_lines(rows, emoji_map, word, nothing_text):
+    size = (TEXT_SIZE + " ") if TEXT_SIZE else ""
+    lines = []
+    for row in rows:
+        player = row.get("player")
+        name = player["username"] if player else "(hidden player)"
+        emoji = emoji_map.get(name.lower(), "") if player else ""
+        shown = discord.utils.escape_markdown(name)
+        # The zero-width character in front stops Discord from trimming the pad on line 1
+        pad = ("\u200b" + RANK_PAD) if row["rank"] < 10 else ""
+        left = "%s**%d.** %s" % (pad, row["rank"], shown)
+        if emoji:
+            left += " " + emoji
+        lines.append(size + "%s - %d %s" % (left, row["value"], word))
+    if not lines:
+        lines.append(nothing_text)
+    return "\n".join(lines)
 
-        if USE_COLUMNS and name_lines:
-            embed = discord.Embed(title=make_title(emoji_map), color=0xFF8C00)
-            embed.add_field(name="\u200b", value="\n".join(name_lines), inline=True)
-            embed.add_field(name="\u200b", value="\n".join(kill_lines), inline=True)
-            embed.add_field(name="\u200b", value=footer, inline=False)
-            return embed
 
-        if not simple_lines:
-            simple_lines.append("No kills yet today.")
-        description = "\n".join(simple_lines) + "\n\n" + footer
+def old_wins_text(old_description):
+    """Takes the wins list out of an earlier message (used when the wins lookup failed, so the old list stays). None if not found."""
+    if not old_description:
+        return None
+    lines = old_description.split("\n")
+    for number, line in enumerate(lines):
+        if line.startswith(HEADING_MARK) and WINS_HEADING in line:
+            rest = "\n".join(lines[number + 1:])
+            cut = rest.find("\n\nUpdated <t:")
+            if cut >= 0:
+                rest = rest[:cut]
+            return rest.strip("\n") or None
+    return None
+
+
+def build_embed(kills_rows, wins_rows, emoji_map, old_text=None):
+    """kills_rows / wins_rows = the top 10 lists. If wins_rows is None (the lookup failed), the wins list from the old message stays."""
+    kills = section_lines(kills_rows, emoji_map, "kills", "No kills yet today.")
+    if wins_rows is not None:
+        wins = section_lines(wins_rows, emoji_map, "wins", "No wins yet today.")
     else:
-        ESC = "\u001b"
-        RESET = ESC + "[0m"
-        colors = {
-            1: ESC + "[" + COLOR_1ST + "m",
-            2: ESC + "[" + COLOR_2ND + "m",
-            3: ESC + "[" + COLOR_3RD + "m",
-        }
-        default_color = ESC + "[" + COLOR_REST + "m"
-
-        lines = []
-        for row in rows:
-            player = row.get("player")
-            name = player["username"] if player else "(hidden player)"
-            text = "%2d  %-16s  %5d" % (row["rank"], name, row["value"])
-            lines.append(colors.get(row["rank"], default_color) + text + RESET)
-        if not lines:
-            lines.append("No kills yet today.")
-        description = "```ansi\n" + "\n".join(lines) + "\n```\n" + footer
-
-    return discord.Embed(
-        title=make_title(emoji_map),
-        description=description,
-        color=0xFF8C00,
-    )
+        wins = old_wins_text(old_text) or "Wins are not available right now."
+    description = "%s\n%s\n%s\n%s\n\nUpdated <t:%d:R>." % (
+        heading_line(KILLS_HEADING, emoji_map), kills,
+        heading_line(WINS_HEADING, emoji_map), wins,
+        int(time.time()))
+    return discord.Embed(description=description, color=COLOR)
 
 
 def load_message_id():
@@ -217,7 +197,12 @@ class StatsBot(discord.Client):
             await asyncio.sleep(UPDATE_MINUTES * 60)
 
     async def do_one_update(self):
-        rows = await asyncio.to_thread(fetch_top10)
+        rows = await asyncio.to_thread(fetch_top10, STAT_KEY)
+        wins_rows = None
+        try:
+            wins_rows = await asyncio.to_thread(fetch_top10, WINS_KEY)
+        except Exception as error:
+            print("Could not get the wins list (the old one stays):", repr(error))
         channel = self.get_channel(CHANNEL_ID) or await self.fetch_channel(CHANNEL_ID)
 
         # Look up the server's emojis by name (an emoji named Lessiplay matches player Lessiplay)
@@ -228,31 +213,34 @@ class StatsBot(discord.Client):
                 if emoji.available:
                     emoji_map[emoji.name.lower()] = str(emoji)
 
-        embed = build_embed(rows, emoji_map)
-
+        # Find the message we posted before, so we edit it instead of posting a new one.
+        target = None
         message_id = load_message_id()
         if message_id:
             try:
-                message = await channel.fetch_message(message_id)
-                await message.edit(embeds=[embed])
-                print("Updated at", time.strftime("%H:%M:%S"))
-                return
+                target = await channel.fetch_message(message_id)
             except discord.NotFound:
-                pass
-
+                target = None
         # GitHub Actions uses a fresh temporary computer for each run, so
         # message_id.txt is not kept between runs. Find our previous post
         # by checking recent messages sent by this bot.
-        if self.user is not None and hasattr(channel, "history"):
+        if target is None and self.user is not None and hasattr(channel, "history"):
             async for previous in channel.history(limit=100):
-                if (
-                    previous.author.id == self.user.id
-                    and any(e.title and "Top 10 Daily Kills" in e.title   # matches the old and the new title
-                            for e in previous.embeds)
-                ):
-                    await previous.edit(embeds=[embed])
-                    print("Updated existing leaderboard at", time.strftime("%H:%M:%S"))
-                    return
+                if previous.author.id == self.user.id and any(is_our_message(e) for e in previous.embeds):
+                    target = previous
+                    break
+
+        old_text = None
+        if target is not None:
+            for e in target.embeds:
+                if is_our_message(e):
+                    old_text = e.description
+        embed = build_embed(rows, wins_rows, emoji_map, old_text)
+
+        if target is not None:
+            await target.edit(embeds=[embed])
+            print("Updated at", time.strftime("%H:%M:%S"))
+            return
 
         message = await channel.send(embed=embed)
         save_message_id(message.id)
