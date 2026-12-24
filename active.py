@@ -32,6 +32,11 @@ TEAM_CRUSHER_KEY = "sky_battle_quads_team_crusher"   # lifetime Team Crushers
 WINS_KEY = "sky_battle_quads_survival_first_place"   # lifetime 1st place finishes (wins)
 FALLEN_KEY = "sky_battle_quads_fallen_warrior"       # lifetime Fallen Warriors
 ASSISTS_KEY = "sky_battle_quads_player_kills_assisted"   # lifetime kill assists
+COFFIN_KEY = "sky_battle_quads_creeper_coffin"           # lifetime creeper coffins
+FEAST_KEY = "sky_battle_quads_personal_feast"            # lifetime personal feasts
+CHESTS_KEY = "sky_battle_quads_chests_looted"            # lifetime chests looted
+GOLDEN_KEY = "sky_battle_quads_golden_chests_looted"     # lifetime golden chests looted
+BLOCKS_KEY = "sky_battle_quads_blocks_placed"            # lifetime blocks placed
 NY = ZoneInfo("America/New_York")                        # the daily reset is at 5:00am New York time
 RESET_HOUR = 5
 
@@ -58,11 +63,16 @@ RED_STAR_TEAM_CRUSHERS = 750    # lifetime Team Crushers: MORE than this
 # Each list is (how many gained since the last check, emoji name). A player gets ONLY the highest one they reach.
 # If the highest one's emoji is missing from the server, the next one down is used.
 KILLS_TIERS = [(50, "50kills")]                                        # kills gained (shown next to the fire emoji too)
-ACE_TIERS = [(1, "ace"), (2, "2_aces"), (3, "3_aces")]                 # Team Crushers gained
-SKY_LORD_TIERS = [(1, "skylord"), (2, "2_skylords"), (3, "3_skylords")]
-FALLEN_TIERS = [(1, "fallenwarrior"), (2, "2_fallenwarriors"), (3, "3_fallenwarriors")]
+ACE_TIERS = [(1, "ace"), (2, "2_aces"), (3, "3_aces"), (4, "4_aces"), (5, "5_aces")]                 # Team Crushers gained
+SKY_LORD_TIERS = [(1, "skylord"), (2, "2_skylords"), (3, "3_skylords"), (4, "4_skylords"), (5, "5_skylords")]
+FALLEN_TIERS = [(1, "fallenwarrior"), (2, "2_fallenwarriors"), (3, "3_fallenwarriors"), (4, "4_fallenwarriors"), (5, "5_fallenwarriors")]
 WINS_TIERS = [(3, "3wins"), (5, "5wins")]                              # 1st place finishes gained
-ASSISTS_TIERS = [(10, "10assists")]
+ASSISTS_TIERS = [(10, "10assists"), (20, "20assists")]
+COFFIN_TIERS = [(5, "5_creepercoffins")]                               # creeper coffins gained
+FEAST_TIERS = [(1, "personalfeast")]                                   # personal feasts gained
+CHEST_TIERS = [(50, "50chests")]                                       # chests looted
+GOLDEN_TIERS = [(3, "3goldchests")]                                    # golden chests looted
+BLOCKS_TIERS = [(1000, "1000blocksplaced")]                            # blocks placed
 
 # Two messages: Active Players and Active Public Parties. Neither has a box title: each starts with its own heading line.
 HEADING_MARK = "### "                                   # the heading style (### = bold and a little bigger; use "" for plain text, or "**" style by changing heading_line)
@@ -73,7 +83,7 @@ LEGACY_TITLE = "Sky Battle Quads - Active Players"      # the old players messag
 LEGACY_PARTY_TITLES = ("Sky Battle Quads - Active Public Parties", "Sky Battle Quads - Active Parties")   # the old parties messages
 
 BATCH_SIZE = 50             # players per request
-LIFETIME_BATCH_SIZE = 15    # players per request for lifetime stats (7 stats each, so smaller groups)
+LIFETIME_BATCH_SIZE = 9     # players per request for lifetime stats (12 stats each, so smaller groups)
 PARALLEL_REQUESTS = 2       # requests sent at the same time (the API refused 4)
 PAUSE_SECONDS = 2           # small wait after each request
 RESOLVE_BUDGET_MINUTES = 8  # most time spent turning usernames into UUIDs in one run
@@ -82,7 +92,7 @@ RATIO_REFRESH_HOURS = 24    # how often to re-check a player's lifetime kills pe
 
 STAR_EMOJI = "\U0001F31F"   # the normal star
 FIRE_EMOJI = "\U0001F525"   # normal fire: only used if the Fire_Blue server emoji is missing
-FIRE_BLUE_EMOJI_NAME = "fastest_killer"       # name of the server emoji that goes after the player(s) who gained the most kills since the last check
+FIRE_BLUE_EMOJI_NAME = "bestkiller"       # name of the server emoji that goes after the player(s) who gained the most kills since the last check
 STAR_EMOJI_NAME = "2kpg_or_20skylord_or_200aces"                 # name of the server emoji for the normal star (if it is missing, the plain star emoji is used)
 LITTLE_RED_EMOJI_NAME = "5kdr_100skylord"   # name of the server emoji for the little red star (if it is missing, the purple star is used)
 PURPLE_STAR_EMOJI_NAME = "2pt75kpg_or_75skylord_or_500aces"   # name of the server emoji for the purple star (if it is missing, the normal star is used)
@@ -223,9 +233,15 @@ def lifetime_query(batch):
             'crushers: rotationValue(rotation: LIFETIME, statisticKey: "%s") '
             'wins: rotationValue(rotation: LIFETIME, statisticKey: "%s") '
             'fallen: rotationValue(rotation: LIFETIME, statisticKey: "%s") '
-            'assists: rotationValue(rotation: LIFETIME, statisticKey: "%s") } }'
+            'assists: rotationValue(rotation: LIFETIME, statisticKey: "%s") '
+            'coffins: rotationValue(rotation: LIFETIME, statisticKey: "%s") '
+            'feasts: rotationValue(rotation: LIFETIME, statisticKey: "%s") '
+            'chests: rotationValue(rotation: LIFETIME, statisticKey: "%s") '
+            'golden: rotationValue(rotation: LIFETIME, statisticKey: "%s") '
+            'blocks: rotationValue(rotation: LIFETIME, statisticKey: "%s") } }'
             % (i, uuid, STAT_KEY, GAMES_KEY, SKY_LORD_KEY, TEAM_CRUSHER_KEY,
-               WINS_KEY, FALLEN_KEY, ASSISTS_KEY)
+               WINS_KEY, FALLEN_KEY, ASSISTS_KEY, COFFIN_KEY, FEAST_KEY,
+               CHESTS_KEY, GOLDEN_KEY, BLOCKS_KEY)
         )
     return "query {\n" + "\n".join(parts) + "\n}"
 
@@ -255,13 +271,16 @@ def parse_ratio(player):
     deaths = (games - wins) if (games is not None and wins is not None) else None   # a game that is not a win counts as a death
     kdr = round(kills / deaths, 3) if (kills is not None and deaths is not None and deaths > 0) else None
     return {"kpg": kpg, "kdr": kdr, "sl": stats.get("lords"), "tc": stats.get("crushers"),
-            "w": stats.get("wins"), "fw": stats.get("fallen"), "as": stats.get("assists")}
+            "w": stats.get("wins"), "fw": stats.get("fallen"), "as": stats.get("assists"),
+            "cc": stats.get("coffins"), "pf": stats.get("feasts"), "ch": stats.get("chests"),
+            "gc": stats.get("golden"), "bp": stats.get("blocks")}
 
 
 def lifetime_entry(info, now):
     """What gets saved for a player between runs."""
     return {"kpg": info["kpg"], "kdr": info["kdr"], "sl": info["sl"], "tc": info["tc"],
-            "w": info["w"], "fw": info["fw"], "as": info["as"], "t": now}
+            "w": info["w"], "fw": info["fw"], "as": info["as"],
+            "cc": info["cc"], "pf": info["pf"], "ch": info["ch"], "gc": info["gc"], "bp": info["bp"], "t": now}
 
 
 def party_query(batch):
@@ -884,7 +903,7 @@ def run_update():
 
     ratio_deadline = started + (TIME_BUDGET_MINUTES + 3) * 60
     # how much each active player gained since the last check: {saved key: {player: amount}}
-    gained = {"tc": {}, "sl": {}, "fw": {}, "w": {}, "as": {}}
+    gained = {"tc": {}, "sl": {}, "fw": {}, "w": {}, "as": {}, "cc": {}, "pf": {}, "ch": {}, "gc": {}, "bp": {}}
     # Players who just came back from hidden stats get their numbers saved as a fresh starting point
     # (no badges this time), so a whole day of play can't show up as one check's worth.
     # Those who are active are looked up anyway; this also covers visible players who aren't active.
@@ -903,9 +922,13 @@ def run_update():
             ratios[uuid] = lifetime_entry(info, now)
         print("Players with new Team Crushers: %d | Sky Lords: %d | Fallen Warriors: %d | wins: %d | assists: %d"
               % tuple(len(gained[k]) for k in ("tc", "sl", "fw", "w", "as")))
+        print("Players with new creeper coffins: %d | personal feasts: %d | chests: %d | golden chests: %d | blocks: %d"
+              % tuple(len(gained[k]) for k in ("cc", "pf", "ch", "gc", "bp")))
     # the order the badge emojis are shown in (after the star and the fire emoji)
-    badges = [(KILLS_TIERS, gains), (ACE_TIERS, gained["tc"]), (SKY_LORD_TIERS, gained["sl"]),
-              (FALLEN_TIERS, gained["fw"]), (WINS_TIERS, gained["w"]), (ASSISTS_TIERS, gained["as"])]
+    badges = [(KILLS_TIERS, gains), (SKY_LORD_TIERS, gained["sl"]), (FALLEN_TIERS, gained["fw"]),
+              (ACE_TIERS, gained["tc"]), (WINS_TIERS, gained["w"]), (ASSISTS_TIERS, gained["as"]),
+              (COFFIN_TIERS, gained["cc"]), (FEAST_TIERS, gained["pf"]), (CHEST_TIERS, gained["ch"]),
+              (GOLDEN_TIERS, gained["gc"]), (BLOCKS_TIERS, gained["bp"])]
     stars = [star_for(ratios.get(n), {"red_star": "R"}) for n in active]
     print("Active players with a star: %d" % sum(1 for x in stars if x))
 
