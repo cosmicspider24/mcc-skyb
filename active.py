@@ -1,9 +1,7 @@
 import copy
 import json
 import os
-import queue
 import re
-import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -144,39 +142,11 @@ def clean_uuid(text):
 # ------------------------------------------------------------
 #  Talking to the MCC Island API
 # ------------------------------------------------------------
-# The optional second API key (a friend's). It only helps with the lookups in run_batches: the work is shared between
-# the two keys so it goes about twice as fast. If it is missing or stops working, the first key does everything.
-SECOND = {"transport": None, "bad": False}
-
-
-def setup_second_key(first_key, second_key):
-    """Prepares the second key. Returns True if it will be used."""
-    if not second_key or second_key == first_key:
-        return False
-    try:
-        transport = copy.copy(base_client.transport)
-        headers = dict(getattr(transport, "headers", None) or {})
-        replaced = [name for name, value in list(headers.items()) if value == first_key]
-        for name in replaced:
-            headers[name] = second_key
-        if not replaced:
-            print("Second API key: could not find where the first key is set, so the second key is NOT used this run.")
-            return False
-        transport.headers = headers
-        SECOND["transport"] = transport
-        SECOND["bad"] = False
-        return True
-    except Exception as error:
-        print("Second API key: could not set it up (%s), so it is NOT used this run." % str(error)[:100])
-        return False
-
-
-def run_query(text, key=0):
-    """Send a request. Waits and retries if the API says 'slow down' or times out.
-    key 0 = the first API key, key 1 = the second one."""
+def run_query(text):
+    """Send a request. Waits and retries if the API says 'slow down' or times out."""
     for attempt in range(1, 4):
         try:
-            transport = copy.copy(SECOND["transport"] if key == 1 else base_client.transport)
+            transport = copy.copy(base_client.transport)
             transport.timeout = 150
             return Client(transport=transport).execute(gql(text))
         except Exception as error:
@@ -349,56 +319,29 @@ def parse_party(player):
 
 
 def run_batches(items, make_query, parse, deadline, size=BATCH_SIZE):
-    """Look things up in groups. Returns {lowercase item: parsed result}.
-    With a second API key, two sets of workers (2 per key) take groups from the same pile at the same time."""
+    """Look things up in groups. Returns {lowercase item: parsed result}."""
     batches = [items[i:i + size] for i in range(0, len(items), size)]
-    todo = queue.Queue()
-    for batch in batches:
-        todo.put(batch)
-    merged = {}
-    lock = threading.Lock()
 
-    def do_batch(batch, key):
+    def work(batch):
         if time.time() > deadline:
-            return
-        data = run_query(make_query(batch), key)
+            return {}
+        try:
+            data = run_query(make_query(batch))
+        except Exception as error:
+            print("One group of lookups failed, skipping it:", str(error)[:150])
+            return {}
         time.sleep(PAUSE_SECONDS)
         results = {}
         for i, item in enumerate(batch):
             player = data.get("p%d" % i)
             if player:
                 results[item.lower()] = parse(player)
-        with lock:
-            merged.update(results)
+        return results
 
-    def worker(key):
-        while True:
-            if key == 1 and SECOND["bad"]:
-                return
-            try:
-                batch = todo.get_nowait()
-            except queue.Empty:
-                return
-            try:
-                do_batch(batch, key)
-            except Exception as error:
-                if key == 1:
-                    # the second key failed: stop using it for this run and let the first key do this group
-                    print("Second API key failed (%s). Using only the first key for the rest of this run." % str(error)[:100])
-                    SECOND["bad"] = True
-                    todo.put(batch)
-                    return
-                print("One group of lookups failed, skipping it:", str(error)[:150])
-
-    keys = [0] * PARALLEL_REQUESTS
-    if SECOND["transport"] is not None and not SECOND["bad"]:
-        keys += [1] * PARALLEL_REQUESTS
-    threads = [threading.Thread(target=worker, args=(key,)) for key in keys]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-    worker(0)        # any group the second key gave back after the first key's workers had finished
+    merged = {}
+    with ThreadPoolExecutor(max_workers=PARALLEL_REQUESTS) as pool:
+        for part in pool.map(work, batches):
+            merged.update(part)
     return merged
 
 
@@ -842,18 +785,8 @@ def run_update():
         print("Missing DISCORD_TOKEN, MCC_API_KEY or CHANNEL_ID.")
         raise SystemExit(1)
     set_api_key(api_key)
-    using_second = setup_second_key(api_key, setting("MCC_API_KEY_2"))
-    print("API keys in use: %d" % (2 if using_second else 1))
 
     started = time.time()
-    laps = {"last": started}
-
-    def lap(label):
-        """Prints how long the part that just finished took (for the Actions log)."""
-        now_ = time.time()
-        print("[time] %s: %.0f seconds" % (label, now_ - laps["last"]))
-        laps["last"] = now_
-
     deadline = started + TIME_BUDGET_MINUTES * 60
     state = load_state()
     players = load_players()                       # {uuid: last known username}
@@ -917,7 +850,6 @@ def run_update():
         if uuid not in fresh:
             fresh[uuid] = value                    # the leaderboard shows the top 10 even with stats hidden
     print("Got daily kills for:", len(fresh))
-    lap("start-up, leaderboard and daily kills sweep")
     if not fresh:
         print("No data came back, so I'm not posting this time.")
         raise SystemExit(1)
@@ -992,7 +924,6 @@ def run_update():
               % tuple(len(gained[k]) for k in ("tc", "sl", "fw", "w", "as")))
         print("Players with new creeper coffins: %d | personal feasts: %d | chests: %d | golden chests: %d | blocks: %d"
               % tuple(len(gained[k]) for k in ("cc", "pf", "ch", "gc", "bp")))
-    lap("lifetime lookups (active players)")
     # the order the badge emojis are shown in (after the star and the fire emoji)
     badges = [(KILLS_TIERS, gains), (SKY_LORD_TIERS, gained["sl"]), (FALLEN_TIERS, gained["fw"]),
               (ACE_TIERS, gained["tc"]), (WINS_TIERS, gained["w"]), (ASSISTS_TIERS, gained["as"]),
@@ -1024,7 +955,6 @@ def run_update():
     except Exception as error:
         print("Could not look up parties (carrying on without them):", str(error)[:150])
 
-    lap("party lookups")
     # 8. Post the messages (Active Players, and Active Public Parties)
     def make_embed(emoji_map):
         return discord.Embed(
@@ -1043,7 +973,6 @@ def run_update():
         posts.append(("parties", make_party_embed))       # if the party lookup failed, the old parties message is left as it is
     if not post_to_discord(token, channel_id, posts):
         raise SystemExit(1)
-    lap("posting to Discord")
 
     # 9. Only after a successful post, save the notes for next time
     new_kills = {}
