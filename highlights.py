@@ -177,28 +177,33 @@ def ratio(value):
     return "%.2f" % value
 
 
-def show_names(names):
-    """Every name that has the top number, in alphabetical order."""
-    return ", ".join(discord.utils.escape_markdown(n) for n in sorted(names, key=str.lower))
+def show_names(names, counts=None):
+    """Every name that has the top number. The player who is #1 in more stats goes first;
+    if that is equal, alphabetical order."""
+    counts = counts or {}
+    ordered = sorted(names, key=lambda n: (-counts.get(n, 0), n.lower()))
+    return ", ".join(discord.utils.escape_markdown(n) for n in ordered)
 
 
-def make_line(label, best, number_format, emoji_map):
+def make_line(label, best, number_format, emoji_map, counts=None):
     icon = emoji_map.get(ICONS.get(label, ""), "")
     start = icon + " " if icon else ""
     if not best:
         return "%s**%s** - %s" % (start, label, EMPTY)
     value, names = best
-    return "%s**%s** - %s (**%s**)" % (start, label, show_names(names), number_format(value))
+    return "%s**%s** - %s (**%s**)" % (start, label, show_names(names, counts), number_format(value))
 
 
 def build_text(rows, label_date, emoji_map=None, record=None):
     """record, if given, is filled with {stat label: (best value, [names]) or None}: who was #1 in each stat."""
     emoji_map = emoji_map or {}
 
+    counts = {}     # how many stats each player is #1 in (ties count), for ordering tied names
+
     def line(label, best, number_format):
         if record is not None:
             record[label] = best
-        return make_line(label, best, number_format, emoji_map)
+        return make_line(label, best, number_format, emoji_map, counts)
 
     def games_ok(t):
         return t["g"] >= MIN_GAMES
@@ -222,24 +227,20 @@ def build_text(rows, label_date, emoji_map=None, record=None):
     def aces(t): return t["tc"]
 
     best = lambda fn: pick_best(rows, fn)
-    group1 = [
-        line("Most Kills", best(kills), whole),
-        line("Most Wins", best(wins), whole),
-        line("Most Assists", best(assists), whole),
-        line("Most Games", best(games), whole),
-    ]
-    group2 = [
-        line("Highest KPG", best(kpg), ratio),
-        line("Highest WLR", best(wlr), ratio),
-        line("Highest KDR", best(kdr), ratio),
-        line("Highest APG", best(apg), ratio),
-        line("Highest BPG", best(bpg), ratio),
-    ]
-    group3 = [
-        line("Most Sky Lords", best(lords), whole),
-        line("Most Fallen Warriors", best(fallen), whole),
-        line("Most Team Crushers", best(aces), whole),
-    ]
+    specs1 = [("Most Kills", kills, whole), ("Most Wins", wins, whole),
+              ("Most Assists", assists, whole), ("Most Games", games, whole)]
+    specs2 = [("Highest KPG", kpg, ratio), ("Highest WLR", wlr, ratio), ("Highest KDR", kdr, ratio),
+              ("Highest APG", apg, ratio), ("Highest BPG", bpg, ratio)]
+    specs3 = [("Most Sky Lords", lords, whole), ("Most Fallen Warriors", fallen, whole),
+              ("Most Team Crushers", aces, whole)]
+    for _label, fn, _format in specs1 + specs2 + specs3:     # first count who is #1 in how many stats
+        result = best(fn)
+        if result:
+            for name in result[1]:
+                counts[name] = counts.get(name, 0) + 1
+    group1 = [line(label, best(fn), number_format) for label, fn, number_format in specs1]
+    group2 = [line(label, best(fn), number_format) for label, fn, number_format in specs2]
+    group3 = [line(label, best(fn), number_format) for label, fn, number_format in specs3]
     date_text = "%s %d, %d" % (label_date.strftime("%b"), label_date.day, label_date.year)
     footer_icon = emoji_map.get(FOOTER_ICON, "")
     footer = (footer_icon + " " if footer_icon else "") + "Stats for %s." % date_text
