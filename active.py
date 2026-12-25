@@ -34,7 +34,6 @@ FALLEN_KEY = "sky_battle_quads_fallen_warrior"       # lifetime Fallen Warriors
 ASSISTS_KEY = "sky_battle_quads_player_kills_assisted"   # lifetime kill assists
 COFFIN_KEY = "sky_battle_quads_creeper_coffin"           # lifetime creeper coffins
 FEAST_KEY = "sky_battle_quads_personal_feast"            # lifetime personal feasts
-CHESTS_KEY = "sky_battle_quads_chests_looted"            # lifetime chests looted
 GOLDEN_KEY = "sky_battle_quads_golden_chests_looted"     # lifetime golden chests looted
 BLOCKS_KEY = "sky_battle_quads_blocks_placed"            # lifetime blocks placed
 NY = ZoneInfo("America/New_York")                        # the daily reset is at 5:00am New York time
@@ -70,7 +69,6 @@ WINS_TIERS = [(3, "3wins"), (5, "5wins")]                              # 1st pla
 ASSISTS_TIERS = [(10, "10assists"), (20, "20assists")]
 COFFIN_TIERS = [(5, "5_creepercoffins")]                               # creeper coffins gained
 FEAST_TIERS = [(1, "personalfeast")]                                   # personal feasts gained
-CHEST_TIERS = [(50, "50chests")]                                       # chests looted
 GOLDEN_TIERS = [(3, "3goldchests")]                                    # golden chests looted
 BLOCKS_TIERS = [(1000, "1000blocksplaced")]                            # blocks placed
 
@@ -83,7 +81,7 @@ LEGACY_TITLE = "Sky Battle Quads - Active Players"      # the old players messag
 LEGACY_PARTY_TITLES = ("Sky Battle Quads - Active Public Parties", "Sky Battle Quads - Active Parties")   # the old parties messages
 
 BATCH_SIZE = 50             # players per request
-LIFETIME_BATCH_SIZE = 9     # players per request for lifetime stats (12 stats each, so smaller groups)
+LIFETIME_BATCH_SIZE = 9     # players per request for lifetime stats (11 stats each, so smaller groups)
 PARALLEL_REQUESTS = 2       # requests sent at the same time (the API refused 4)
 PAUSE_SECONDS = 2           # small wait after each request
 RESOLVE_BUDGET_MINUTES = 8  # most time spent turning usernames into UUIDs in one run
@@ -236,12 +234,11 @@ def lifetime_query(batch):
             'assists: rotationValue(rotation: LIFETIME, statisticKey: "%s") '
             'coffins: rotationValue(rotation: LIFETIME, statisticKey: "%s") '
             'feasts: rotationValue(rotation: LIFETIME, statisticKey: "%s") '
-            'chests: rotationValue(rotation: LIFETIME, statisticKey: "%s") '
             'golden: rotationValue(rotation: LIFETIME, statisticKey: "%s") '
             'blocks: rotationValue(rotation: LIFETIME, statisticKey: "%s") } }'
             % (i, uuid, STAT_KEY, GAMES_KEY, SKY_LORD_KEY, TEAM_CRUSHER_KEY,
                WINS_KEY, FALLEN_KEY, ASSISTS_KEY, COFFIN_KEY, FEAST_KEY,
-               CHESTS_KEY, GOLDEN_KEY, BLOCKS_KEY)
+               GOLDEN_KEY, BLOCKS_KEY)
         )
     return "query {\n" + "\n".join(parts) + "\n}"
 
@@ -272,7 +269,7 @@ def parse_ratio(player):
     kdr = round(kills / deaths, 3) if (kills is not None and deaths is not None and deaths > 0) else None
     return {"kpg": kpg, "kdr": kdr, "sl": stats.get("lords"), "tc": stats.get("crushers"),
             "w": stats.get("wins"), "fw": stats.get("fallen"), "as": stats.get("assists"),
-            "cc": stats.get("coffins"), "pf": stats.get("feasts"), "ch": stats.get("chests"),
+            "cc": stats.get("coffins"), "pf": stats.get("feasts"),
             "gc": stats.get("golden"), "bp": stats.get("blocks")}
 
 
@@ -280,7 +277,7 @@ def lifetime_entry(info, now):
     """What gets saved for a player between runs."""
     return {"kpg": info["kpg"], "kdr": info["kdr"], "sl": info["sl"], "tc": info["tc"],
             "w": info["w"], "fw": info["fw"], "as": info["as"],
-            "cc": info["cc"], "pf": info["pf"], "ch": info["ch"], "gc": info["gc"], "bp": info["bp"], "t": now}
+            "cc": info["cc"], "pf": info["pf"], "gc": info["gc"], "bp": info["bp"], "t": now}
 
 
 def party_query(batch):
@@ -499,7 +496,7 @@ def extras_for(uuid, emoji_map, badges):
         amount = gained.get(uuid, 0)
         for needed, emoji_name in reversed(tiers):          # highest tier first
             if amount >= needed and emoji_map.get(emoji_name):
-                text += GLUE + emoji_map[emoji_name]
+                text += emoji_map[emoji_name]            # no space between emojis
                 break
     return text
 
@@ -549,11 +546,14 @@ def players_section(active, names, ratios, emoji_map, fire=(), badges=(), budget
         # Escape Discord's formatting characters (like _ and *) so names can't break the text
         shown = discord.utils.escape_markdown(name)
         star = star_for(ratios.get(uuid), emoji_map)
+        icons = star                                                        # the star first
         if star:
-            shown = "**" + shown + "**" + GLUE + star   # starred players are bold, with their star after the name
+            shown = "**" + shown + "**"                                     # starred players are bold
         if uuid in fire:
-            shown += GLUE + emoji_map.get(FIRE_BLUE_EMOJI_NAME, FIRE_EMOJI)   # the biggest gain since the last check (after the star)
-        shown += extras_for(uuid, emoji_map, badges)                        # then the badge emojis
+            icons += emoji_map.get(FIRE_BLUE_EMOJI_NAME, FIRE_EMOJI)        # then the biggest gain since the last check
+        icons += extras_for(uuid, emoji_map, badges)                        # then the badge emojis
+        if icons:
+            shown += GLUE + icons                                           # one space after the name, then the emojis side by side
         cost = len(shown) + len(SEPARATOR)
         if used + cost > budget:
             break
@@ -903,7 +903,7 @@ def run_update():
 
     ratio_deadline = started + (TIME_BUDGET_MINUTES + 3) * 60
     # how much each active player gained since the last check: {saved key: {player: amount}}
-    gained = {"tc": {}, "sl": {}, "fw": {}, "w": {}, "as": {}, "cc": {}, "pf": {}, "ch": {}, "gc": {}, "bp": {}}
+    gained = {"tc": {}, "sl": {}, "fw": {}, "w": {}, "as": {}, "cc": {}, "pf": {}, "gc": {}, "bp": {}}
     # Players who just came back from hidden stats get their numbers saved as a fresh starting point
     # (no badges this time), so a whole day of play can't show up as one check's worth.
     # Those who are active are looked up anyway; this also covers visible players who aren't active.
@@ -922,12 +922,12 @@ def run_update():
             ratios[uuid] = lifetime_entry(info, now)
         print("Players with new Team Crushers: %d | Sky Lords: %d | Fallen Warriors: %d | wins: %d | assists: %d"
               % tuple(len(gained[k]) for k in ("tc", "sl", "fw", "w", "as")))
-        print("Players with new creeper coffins: %d | personal feasts: %d | chests: %d | golden chests: %d | blocks: %d"
-              % tuple(len(gained[k]) for k in ("cc", "pf", "ch", "gc", "bp")))
+        print("Players with new creeper coffins: %d | personal feasts: %d | golden chests: %d | blocks: %d"
+              % tuple(len(gained[k]) for k in ("cc", "pf", "gc", "bp")))
     # the order the badge emojis are shown in (after the star and the fire emoji)
     badges = [(KILLS_TIERS, gains), (SKY_LORD_TIERS, gained["sl"]), (FALLEN_TIERS, gained["fw"]),
               (ACE_TIERS, gained["tc"]), (WINS_TIERS, gained["w"]), (ASSISTS_TIERS, gained["as"]),
-              (COFFIN_TIERS, gained["cc"]), (FEAST_TIERS, gained["pf"]), (CHEST_TIERS, gained["ch"]),
+              (COFFIN_TIERS, gained["cc"]), (FEAST_TIERS, gained["pf"]),
               (GOLDEN_TIERS, gained["gc"]), (BLOCKS_TIERS, gained["bp"])]
     stars = [star_for(ratios.get(n), {"red_star": "R"}) for n in active]
     print("Active players with a star: %d" % sum(1 for x in stars if x))
