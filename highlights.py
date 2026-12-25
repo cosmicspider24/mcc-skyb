@@ -33,7 +33,6 @@ ICONS = {
     "Most Kills": "elim",
     "Most Wins": "wins",
     "Most Assists": "assist",
-    "Most Deaths": "death",
     "Most Games": "star_level",
     "Highest KPG": "cl100",
     "Highest WLR": "cl90",
@@ -60,14 +59,14 @@ ACRONYMS = ("KPG", "WLR", "KDR", "APG", "BPG")   # kept in capitals inside the s
 SEED_DAYS = [
     ("2026-12-21", {
         "Most Kills": ["Oliver_Piper"], "Most Wins": ["Oliver_Piper"], "Most Assists": ["Oliver_Piper"],
-        "Most Deaths": ["Oliver_Piper"], "Most Games": ["Oliver_Piper"],
+        "Most Games": ["Oliver_Piper"],
         "Highest KPG": ["SoulXSpider"], "Highest WLR": ["GoatedPig2013"], "Highest KDR": ["GoatedPig2013"],
         "Highest APG": ["TurtleOnMC"], "Highest BPG": ["Meowicly"],
         "Most Sky Lords": ["Oliver_Piper"], "Most Fallen Warriors": ["Oliver_Piper"], "Most Team Crushers": ["Oliver_Piper"],
     }),
     ("2026-12-22", {
         "Most Kills": ["Oliver_Piper"], "Most Wins": ["Oliver_Piper"], "Most Assists": ["Dohntay"],
-        "Most Deaths": ["Oliver_Piper"], "Most Games": ["Oliver_Piper"],
+        "Most Games": ["Oliver_Piper"],
         "Highest KPG": ["Oliver_Piper"], "Highest WLR": ["Bafes"], "Highest KDR": ["JudicatorJuan"],
         "Highest APG": ["Croticm"], "Highest BPG": ["Meowicly"],
         "Most Sky Lords": ["Oliver_Piper"], "Most Fallen Warriors": ["Oliver_Piper"], "Most Team Crushers": ["Oliver_Piper"],
@@ -227,7 +226,6 @@ def build_text(rows, label_date, emoji_map=None, record=None):
         line("Most Kills", best(kills), whole),
         line("Most Wins", best(wins), whole),
         line("Most Assists", best(assists), whole),
-        line("Most Deaths", best(deaths), whole),
         line("Most Games", best(games), whole),
     ]
     group2 = [
