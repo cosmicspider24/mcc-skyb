@@ -5,6 +5,7 @@ Runs once a day at 4:55am New York time.
  3. It subtracts the numbers saved last time (the base list) to get that day's stats, and posts the best of each.
  4. It saves the new numbers into the base list, ready for tomorrow.
  5. If somebody has been #1 in a stat for several days in a row, sentences about it go under the date line."""
+import asyncio
 import json
 import os
 import time
@@ -27,6 +28,8 @@ BUDGET_MINUTES = 20                     # stop looking players up after this lon
 RUN_DELAY_MINUTES = 45                  # a run that starts up to 45 minutes after 5:00am still counts the day that just ended
 EMPTY = "N/A"
 MESSAGE_LIMIT = 2000                    # the most characters Discord allows in a plain message
+MAX_REACTIONS = 20                      # Discord allows at most 20 different reactions on one message
+REACTION_PAUSE = 0.5                    # seconds between reactions, to stay gentle with Discord
 # The small server emoji shown at the start of each line (matched by name, capitals don't matter).
 # A line whose emoji is missing from the server is shown without one.
 ICONS = {
@@ -328,8 +331,31 @@ def streak_lines(record, display_names, emoji_map, minimum=STREAK_MIN):
     return [line for _length, _name, line in lines]
 
 
-def send_new_message(token, channel_id, make_text):
-    """Posts a NEW plain message in the channel (the old days stay there as a record). Returns True if it was sent."""
+async def add_reactions(message, names, emoji_map):
+    """Reacts to the message with each player's own server emoji (the emoji named after the player).
+    Players without an emoji are skipped. A problem here never affects the post."""
+    added = 0
+    for name in names:
+        if added >= MAX_REACTIONS:
+            break
+        emoji = emoji_map.get(name.lower())
+        if not emoji:
+            continue
+        try:
+            await message.add_reaction(emoji)
+            added += 1
+            await asyncio.sleep(REACTION_PAUSE)
+        except discord.Forbidden:
+            print("Could not react: the bot needs the Add Reactions permission in this channel. No more reactions.")
+            return
+        except Exception as error:
+            print("Could not add the reaction for %s: %s" % (name, repr(error)[:100]))
+    print("Added %d reactions." % added)
+
+
+def send_new_message(token, channel_id, make_text, reaction_names=None):
+    """Posts a NEW plain message in the channel (the old days stay there as a record). Returns True if it was sent.
+    reaction_names, if given, is a function that returns the players to react for (in order)."""
     outcome = {"ok": False}
     bot = discord.Client(intents=discord.Intents.default())
 
@@ -349,12 +375,17 @@ def send_new_message(token, channel_id, make_text):
             title_line = "## " + ((title_icon + " ") if title_icon else "") + TITLE + ((" " + title_icon) if title_icon else "")
             content = "%s\n%s" % (title_line, body)
             if len(content) <= MESSAGE_LIMIT:
-                await channel.send(content=content)
+                message = await channel.send(content=content)
             else:
                 # (only if lots of ties with long emoji names make it too long for a plain message)
-                await channel.send(embed=discord.Embed(title=TITLE, description=body, color=0x00E5FF))
+                message = await channel.send(embed=discord.Embed(title=TITLE, description=body, color=0x00E5FF))
             print("Posted a new message:", TITLE)
             outcome["ok"] = True
+            if reaction_names is not None:
+                try:
+                    await add_reactions(message, reaction_names(), emoji_map)
+                except Exception as error:
+                    print("Reactions skipped:", repr(error)[:100])
         except Exception as error:
             print("Could not post to Discord:", repr(error))
         finally:
@@ -456,7 +487,16 @@ def main():
         print(text)
         return text
 
-    if not send_new_message(token, channel_id, make_text):
+    def reaction_names():
+        """The players who are #1 in something, the one with the most #1s first (same order as the ties)."""
+        counts = {}
+        for best in record.values():
+            if best:
+                for name in best[1]:
+                    counts[name] = counts.get(name, 0) + 1
+        return sorted(counts, key=lambda n: (-counts[n], n.lower()))
+
+    if not send_new_message(token, channel_id, make_text, reaction_names):
         raise SystemExit(1)                               # nothing was saved, so running it again is safe
 
     save_new_numbers(result.get("streaks"))
