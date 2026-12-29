@@ -56,6 +56,7 @@ FIRST_POST_DAY = "2026-12-20"
 # ---- Streaks: being #1 in the same stat day after day ----
 STREAK_MIN = 3                          # a streak is mentioned once it is this many days long
 STREAK_ICON = "streak"                  # the server emoji at the start of each streak sentence
+PROPER_NAMES = ("Sky Lords", "Fallen Warriors", "Team Crushers")   # kept with capitals inside the streak sentences
 ACRONYMS = ("KPG", "WLR", "KDR", "APG", "BPG")   # kept in capitals inside the streak sentences
 # The winners of the first two days, copied from the posts (the starting history for the streaks).
 # It is only used once, the first time the streaks are worked out. Names are matched to players by username.
@@ -289,6 +290,8 @@ def stat_words(label):
     text = label.lower()
     for acronym in ACRONYMS:
         text = text.replace(acronym.lower(), acronym)
+    for name in PROPER_NAMES:                                 # Sky Lords, Fallen Warriors and Team Crushers keep their capitals
+        text = text.replace(name.lower(), name)
     return text
 
 
