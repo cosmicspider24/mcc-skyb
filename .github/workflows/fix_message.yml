@@ -1,0 +1,29 @@
+name: Fix message
+
+on:
+  workflow_dispatch:
+
+jobs:
+  fix-message:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    env:
+      DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
+
+    steps:
+      - name: Get bot files
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install bot packages
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Fix the message
+        run: python fix_message.py
